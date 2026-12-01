@@ -12,7 +12,7 @@ ARG BUILD_FROM=debian:trixie-slim
 
 FROM ${BUILD_FROM} AS builder
 ARG BUILD_ARCH
-ARG UV_VERSION=0.13.7
+ARG UV_VERSION=0.13.10
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 
@@ -38,8 +38,8 @@ RUN \
 # synth, so without the audio drivers Debian's is built with -- SDL, which
 # brings Mesa and LLVM (200 MB), PulseAudio, PipeWire, JACK. libsndfile reads
 # the SoundFont's compressed samples.
-ARG FLUIDSYNTH_VERSION=2.6.1
-ARG FLUIDSYNTH_SHA256=3d258a3bf97cc20c59eeebfe62c2432fae88adda74d3ad098681c76e0ebf446b
+ARG FLUIDSYNTH_VERSION=2.6.3
+ARG FLUIDSYNTH_SHA256=c51ebe04c8a445f4a7dd5a86e09a27b5c5af547756574edc52fc61c88ebe8427
 RUN \
     curl -sSfL -o /tmp/fluidsynth.tar.gz \
         "https://github.com/FluidSynth/fluidsynth/archive/refs/tags/v${FLUIDSYNTH_VERSION}.tar.gz" \
