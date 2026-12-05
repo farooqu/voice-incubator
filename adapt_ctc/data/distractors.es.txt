@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# Spanish: distractors.en.txt's, said as Spanish speakers say them.
+enciende las luces
+apaga la luz del pasillo
+enciende la luz del porche
+baja la intensidad de las luces
+sube el brillo de las luces
+pon las luces en blanco cálido
+pon las luces de color morado
+están apagadas las luces de abajo
+enciende el ventilador
+pon el ventilador a velocidad media
+enciende la calefacción
+pon la temperatura a 21 grados
+qué temperatura hace dentro
+refresca la casa
+apaga el aire acondicionado
+está alta la humedad
+abre las persianas
+cierra las cortinas del salón
+abre el garaje
+cierra con llave la puerta de atrás
+abre la cerradura de la puerta principal
+está abierta la ventana
+está cerrada con llave la puerta de atrás
+activa la alarma
+desactiva la alarma
+enséñame la cámara de la puerta principal
+quién está en la puerta
+pon en marcha la aspiradora
+ha terminado el lavavajillas
+enciende la cafetera
+precalienta el horno a 180 grados
+apaga la tele
+enciende la tele del dormitorio
+pon música
+pon jazz en la cocina
+pon la siguiente canción
+vuelve a la canción anterior
+pausa la música
+reanuda la reproducción
+para la música
+baja el volumen
+pon el volumen al 30 por ciento
+silencia la tele
+quita el silencio del altavoz
+qué canción es esta
+pon las noticias
+pon mi lista de reproducción
+pon mi música en aleatorio
+pon un temporizador de cinco minutos
+inicia un temporizador de media hora
+cancela el temporizador
+cuánto tiempo queda
+pausa el temporizador
+pon una alarma a las 6
+cancela mi alarma
+posponer
+qué hora es
+qué fecha es hoy
+qué día es mañana
+qué tiempo hace
+hará sol mañana
+cuánto viento hace fuera
+cuál es la previsión del tiempo
+recuérdame comprar leche
+cuáles son mis recordatorios para mañana
+añade un evento a mi calendario
+qué tengo hoy en el calendario
+cuándo es mi próxima reunión
+añade huevos a la lista de la compra
+qué hay en la lista de tareas
+quita la leche de mi lista de la compra
+llama a mamá
+envía un mensaje a juan
+lee mis mensajes
+cuáles son las noticias de hoy
+cuéntame un chiste
+cómo estás
+gracias
+olvídalo
+para
+cancela
+ayuda
+qué puedes hacer
+buenos días
+estoy en casa
+me voy a dormir
+cuál es la capital de francia
+cuánto mide el everest
+quién es el presidente
+a qué distancia está la luna
+cuánto es 7 por 8
+convierte 10 millas a kilómetros
+cómo se dice hola en inglés
+define serendipia
+cuántos años tiene el universo
+cuántos habitantes tiene canadá
+encuentra mi móvil
+dónde está mi coche
+cuánta batería le queda a mi móvil
+hay alguien en casa
+activa el modo noche
+pon la película
+activa la escena buenas noches
+activa el modo ausente

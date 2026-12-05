@@ -70,7 +70,7 @@ speaks English.
 
 ## Install
 
-You need Home Assistant 2025.10 or later, on amd64 or aarch64, and a
+You need Home Assistant 2026.12 or later, on amd64 or aarch64, and a
 [Home Assistant Voice Preview Edition](https://www.home-assistant.io/voice-pe/)
 to flash -- or, through [Wyoming](#other-satellites-through-wyoming), any
 satellite Home Assistant has.
@@ -100,6 +100,10 @@ things, set up satellites and look at sessions. The
 [guide](https://github.com/OHF-Voice/integration-voice-incubator/blob/main/GUIDE.md) has
 everything it does, page by page.
 
+With Home Assistant Cloud signed in, the app uses its speech-to-text and its
+voice for every satellite, until you choose another -- or the app's own
+models -- in Settings.
+
 ### Standalone
 
 Without Home Assistant's app store, it runs as a container:
@@ -118,8 +122,9 @@ actions in Home Assistant. Without the host network, publish what you want
 reached, and where (`-p 127.0.0.1:8099:8099 -p 10800:10800`). Wyoming needs
 nothing more -- add it to Home Assistant as a Wyoming Protocol integration --
 but finding the satellites does: they're found by mDNS, which a container's
-own network doesn't carry (`--host` reaches one without it). More options go
-after the image name.
+own network doesn't carry (`--host` reaches one without it, and **Satellites
+by address** on the Settings page any number). More options go after the
+image name.
 
 ### From source
 
@@ -197,7 +202,9 @@ your phone, or what's typed in Assist.
    integration with the app's address and port 10800.
 3. **Make a voice assistant** in **Settings > Voice assistants**, with Voice
    Labs as its speech-to-text, text-to-speech and conversation agent -- all
-   three, or any of them -- and choose it for the satellite.
+   three, or any of them -- and choose it for the satellite. Voice Labs
+   hears with the app's speech-to-text, chosen in its Settings: Home
+   Assistant Cloud's, when it is signed in (above).
 4. **Name things** on the Names page, and put the satellite's device in an
    area in Home Assistant: its commands are that area's.
 

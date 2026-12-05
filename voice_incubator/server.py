@@ -13,7 +13,6 @@ import time
 import wave
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field, replace
-from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +31,7 @@ from .agent import HOME_ASSISTANT_AGENT, KEEP_SECONDS, Agent, Answered, Streamed
 from .arbitration import Arbiter, Utterance, levels
 from .calls import CallLog, CallRecord
 from .commands import HOME_TAKEN, VERBOSITY, command_of
+from . import addresses as satellite_addresses
 from .discover import Device, Discovery
 from .discover import Device as Found
 from .endpoint import VADS, WAKE_SECONDS, EndOfSpeech, Endpointer, micro_available, vad_gain, warm_start
@@ -181,6 +181,74 @@ def _device_id(hello: dict) -> str:
     name = _UNSAFE.sub("-", str(hello.get("name") or "device")).strip("-")
     mac = _UNSAFE.sub("", str(hello.get("mac") or ""))
     return f"{name}-{mac[-6:]}" if mac else name
+
+
+async def _resolve(address: "satellite_addresses.Address") -> list[str]:
+    """The IPs a listed address reaches now, in the resolver's order: its
+    name resolved (none if it doesn't), an IP itself."""
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(address.host, address.port, type=socket.SOCK_STREAM)
+    except OSError:
+        return []
+    return list(dict.fromkeys(str(info[4][0]) for info in infos))
+
+
+HELLO_WAIT = 10.0
+"""How long a listed address may take to say which satellite it is."""
+LET_GO_WAIT = 2.0
+"""How long the satellite may take to close its end after being asked."""
+
+
+async def _hello_key(host: str, port: int) -> tuple[str, str]:
+    """The key (MAC) of the satellite answering at host:port, from its HELLO,
+    the first thing a satellite says, and the IP that answered (a name may
+    have several). Then the connection ends, and the satellite has let go of
+    it (its end closed) before this returns: a satellite takes one client,
+    and the VPE's firmware sees a client gone only on its next loop, after
+    it has refused the next one -- the session dialling straight after."""
+    reader, writer = await asyncio.wait_for(asyncio.open_connection(host, port), HELLO_WAIT)
+    ip = str((writer.get_extra_info("peername") or (host,))[0])
+    try:
+        async def hello() -> dict:
+            while True:
+                msg_type, length = HEADER.unpack(await reader.readexactly(HEADER.size))
+                payload = await reader.readexactly(length) if length else b""
+                if msg_type == Message.HELLO:
+                    return json.loads(payload) if payload else {}
+        key = _satellite_key(await asyncio.wait_for(hello(), HELLO_WAIT), "")
+        with contextlib.suppress(OSError, asyncio.TimeoutError):
+            if writer.can_write_eof():
+                writer.write_eof()
+                await asyncio.wait_for(_drained(reader), LET_GO_WAIT)
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
+    if not key:
+        raise ValueError("its HELLO says no MAC")
+    return key, ip
+
+
+_NOT_ASKED = (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError, ValueError)
+"""How asking an address which satellite it is fails."""
+
+
+async def _ask(ips: list[str], port: int) -> tuple[str, str]:
+    """_hello_key at the first of ``ips`` (an address resolved) that
+    answers."""
+    error: Exception = OSError("it doesn't resolve")
+    for ip in ips:
+        try:
+            return await _hello_key(ip, port)
+        except _NOT_ASKED as err:
+            error = err
+    raise error
+
+
+async def _drained(reader: asyncio.StreamReader) -> None:
+    """Whatever more the satellite says, until it closes its end."""
+    while await reader.read(4096):
+        pass
 
 
 def _satellite_key(hello: dict, fallback: str) -> str:
@@ -565,6 +633,12 @@ class WakeVerdict:
     overturned."""
 
 
+def _said_once(timers: list[dict]) -> bool:
+    """Whether only reminders are ringing: said once, not rung on. With no
+    timer at all (a ring Home Assistant asked for) it rings on."""
+    return bool(timers) and all(t.get("once") for t in timers)
+
+
 @dataclass
 class Session:
     """One connected satellite.
@@ -596,10 +670,12 @@ class Session:
     (CONFIG), when it offers it; else the microphone's."""
     warned_quiet_aec: bool = False
     ringing: asyncio.Task | None = None
-    """A finished timer ringing on this satellite."""
+    """A finished timer ringing on this satellite (or a ring Home Assistant
+    asked for: its Timer ringing switch)."""
     ringing_timers: list[dict] = field(default_factory=list)
     ring_stopped_by: str = ""
-    """What cut the ring off, when it was cut off: "stop" (said), "button"."""
+    """What cut the ring off, when it was cut off: "stop" (said), "button",
+    "home_assistant" (its Timer ringing switch)."""
     timer_progress: dict | None = None
     """The last timer_progress event sent (what its LED ring shows)."""
     timer_progress_at: float = 0.0
@@ -759,7 +835,14 @@ class VoiceIncubatorApp:
         elif options.speaker_id:
             _LOGGER.warning("Speaker model %s not found; speaker ID disabled", speaker_model)
         self.calls = CallLog(self.store.calls_dir, self.store.settings)
-        self.integration = Integration(self.hass, self._timer_finished, self._timers_changed, self._night_changed)
+        self.integration = Integration(
+            self.hass,
+            self._timer_finished,
+            self._timers_changed,
+            self._night_changed,
+            on_ring=self._ring_from_hass,
+            on_timer_removed=self._timer_removed,
+        )
         self.alarms = (
             alarms.AlarmCalendar(self.hass, self._calendar_due, self.alarm_place)
             if languages.current().calendar is not None else None
@@ -798,8 +881,13 @@ class VoiceIncubatorApp:
         """Connected satellites, by satellite key."""
         self._discovery: Discovery | None = None
         self._found: dict[str, Device] = {}
+        self._last_said: dict[str, str] = {}
+        """What each satellite said last, by key (_say): said again when asked
+        (a command's ``repeat``)."""
         """The satellites discovery found, by key: each served unless its
         device is disabled in Home Assistant."""
+        self._learning: dict[satellite_addresses.Address, asyncio.Task] = {}
+        """The Settings' satellite addresses being followed (_follow_address)."""
         self._web = None
         self.wyoming: Endpoints | None = None
         """Home Assistant's pipelines' way in (voice_incubator/wyoming_server.py)."""
@@ -911,9 +999,10 @@ class VoiceIncubatorApp:
             self.wyoming = None
         if self._web is not None:
             await self._web.cleanup()
-        for task in list(self._sessions.values()):
+        for task in [*self._sessions.values(), *self._learning.values()]:
             task.cancel()
         self._sessions.clear()
+        self._learning.clear()
         if self._discovery is not None:
             await self._discovery.stop()
             self._discovery = None
@@ -1856,6 +1945,7 @@ class VoiceIncubatorApp:
             if device.key not in self.hass.catalog.disabled_satellites:
                 self._start_session(device)
         self._discovery = Discovery()
+        self.follow_addresses()
         await self._discovery.start()
         try:
             while True:
@@ -1882,8 +1972,173 @@ class VoiceIncubatorApp:
                     _LOGGER.info("Satellite stopped answering mDNS: %s; staying with its last address", device)
         finally:
             await self._discovery.stop()
-            for task in list(self._sessions.values()):
+            for task in [*self._sessions.values(), *self._learning.values()]:
                 task.cancel()
+
+    def follow_addresses(self) -> None:
+        """The Settings' satellite addresses, for satellites mDNS doesn't
+        reach, at start and when the list is saved: each is followed to its
+        satellite (_follow_address), served as a remembered one (#21). Where
+        the satellite is already served at the IP the name resolves to, that
+        is one DNS lookup and nothing more; a remembered IP gone stale (a
+        lease that moved while the app was off) is replaced at once, not
+        after a dial to it times out. Also followed when a dial to its
+        satellite fails (_follow_mac)."""
+        if self._discovery is None or self.options.host:
+            return  # not serving yet (or any more), or pinned to --host
+        # Each stored entry alone: one a stricter version refuses (saving
+        # checks them all) costs only itself.
+        wanted: list[satellite_addresses.Address] = []
+        for entry in self.store.settings.get("satellite_addresses") or []:
+            try:
+                address = satellite_addresses.parse(satellite_addresses.text_of(entry))
+            except ValueError as err:
+                _LOGGER.warning("Satellite address not used: %s", err)
+                continue
+            if address not in wanted:
+                wanted.append(address)
+        for address in list(self._learning):
+            if address not in wanted:
+                self._learning.pop(address).cancel()
+        for address in wanted:
+            self._follow(address)
+
+    def _follow_mac(self, mac: str) -> None:
+        """A dial to ``mac`` failed: the listed address it is there by, if
+        any, is followed again -- it may live elsewhere now (a lease moved)."""
+        if self._discovery is None or self.options.host:
+            return
+        for text, known in self._address_macs().items():
+            if known == mac:
+                with contextlib.suppress(ValueError):
+                    self._follow(satellite_addresses.parse(text))
+
+    def _follow(self, address: "satellite_addresses.Address") -> None:
+        """_follow_address as a task, one per address at a time."""
+        if address in self._learning:
+            return
+        task = asyncio.ensure_future(self._follow_address(address))
+        self._learning[address] = task
+        task.add_done_callback(
+            lambda t, a=address: self._learning.pop(a, None) if self._learning.get(a) is t else None
+        )
+
+    def _address_macs(self) -> dict[str, str]:
+        """Each listed address (as listed) with the MAC of the satellite that
+        answered there, kept in its entry of the list."""
+        macs = {}
+        for entry in self.store.settings.get("satellite_addresses") or []:
+            mac = satellite_addresses.mac_of(entry)
+            if mac is not None:
+                macs[satellite_addresses.text_of(entry)] = mac
+        return macs
+
+    def _save_address_macs(self, macs: dict[str, str]) -> None:
+        """The list with these MACs in its entries (an address not in ``macs``
+        has none)."""
+        self.store.settings["satellite_addresses"] = [
+            {"address": text, **({"mac": macs[text]} if text in macs else {})}
+            for text in (satellite_addresses.text_of(e) for e in self.store.settings.get("satellite_addresses") or [])
+        ]
+        self.store.save_settings()
+
+    async def _follow_address(self, address: "satellite_addresses.Address") -> None:
+        """A listed address to its satellite, then done. Nothing to do where
+        its satellite (MAC known) is served there already (found by mDNS or
+        remembered at that IP), is connected elsewhere, or is disabled in Home
+        Assistant. Not yet known, one the app has at the IP and port it
+        points to is that satellite. Else the address is asked (its HELLO's
+        MAC, and the IP that answered), and the satellite served there: a
+        session dialling a stale address is replaced. Unreachable, or not
+        resolving yet, asked again with the usual backoff while listed.
+
+        Another satellite where an address's own was: at an IP, it is the
+        address's now (a lease moved), and an entry that had it is followed
+        again (two satellites swapped leases). A name keeps its satellite
+        against one the app has elsewhere -- in mDNS, or listed -- as a name
+        not updated yet points where another satellite is now: it is asked
+        again, with the backoff, until the name points to its own."""
+        backoff = self.options.reconnect_seconds
+        while True:
+            ips = await _resolve(address)
+            mac = self._address_macs().get(str(address))
+            here = next((key for key, device in self._found.items()
+                         if device.port == address.port and device.host in ips), None)
+            if mac is None and here is not None:
+                mac = here
+                self._save_address_macs({**self._address_macs(), str(address): mac})
+            if mac is not None:
+                device = self._found.get(mac)
+                there = device is not None and device.port == address.port and device.host in ips
+                if there or self._connected(mac) or mac in self.hass.catalog.disabled_satellites:
+                    return
+            why: object
+            if here is not None and here != mac and self._connected(here):
+                # One the app serves is there: it isn't asked (a satellite
+                # takes one client).
+                answered, ip = here, self._found[here].host
+            else:
+                try:
+                    answered, ip = await _ask(ips, address.port)
+                except _NOT_ASKED as err:
+                    answered, why = "", err or type(err).__name__
+            if answered and mac is not None and answered != mac and address.is_name \
+                    and self._has_elsewhere(answered, address):
+                answered, why = "", f"it points where {answered} is, not {mac}"
+            if not answered:
+                # As a satellite's own redial: said until the delay stops
+                # growing, then only in the debug log.
+                if backoff < self.options.max_reconnect_seconds:
+                    _LOGGER.info("Satellite address %s: %s; asking again in %.0fs", address, why, backoff)
+                else:
+                    _LOGGER.debug("Satellite address %s: %s; asking again in %.0fs", address, why, backoff)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, self.options.max_reconnect_seconds)
+                continue
+            self._bind(address, answered)
+            self._serve_at(answered, ip, address.port)
+            return
+
+    def _has_elsewhere(self, mac: str, address: "satellite_addresses.Address") -> bool:
+        """``mac`` is a satellite the app has besides at ``address``: found
+        (mDNS, remembered) or listed at another address."""
+        return mac in self._found or any(
+            known == mac for text, known in self._address_macs().items() if text != str(address))
+
+    def _bind(self, address: "satellite_addresses.Address", mac: str) -> None:
+        """``address``'s entry is ``mac``'s. Taken from another satellite (a
+        lease moved), any other entry that had ``mac`` is stale -- it was a
+        swap -- and is followed again, without it."""
+        macs = self._address_macs()
+        old = macs.get(str(address))
+        if old == mac:
+            return
+        stale = [text for text, known in macs.items() if known == mac and text != str(address)] if old else []
+        macs = {text: known for text, known in macs.items() if text not in stale}
+        macs[str(address)] = mac
+        self._save_address_macs(macs)
+        _LOGGER.info("Satellite address %s is %s", address, mac)
+        for text in stale:
+            with contextlib.suppress(ValueError):
+                self._follow(satellite_addresses.parse(text))
+
+    def _connected(self, key: str) -> bool:
+        session = self.sessions.get(key)
+        return session is not None and session.writer is not None
+
+    def _serve_at(self, mac: str, ip: str, port: int) -> None:
+        """Served at ``ip`` as a remembered satellite (#21): the address mDNS
+        would report, so mDNS finding it there changes nothing; a session
+        dialling a stale address is replaced."""
+        known = self._found.get(mac)
+        if known is not None and (known.host, known.port) == (ip, port) and mac in self._sessions:
+            return  # served there already
+        device = Found(mac, ip, port, REMEMBERED)
+        self._found[mac] = device
+        if mac in self.hass.catalog.disabled_satellites:
+            _LOGGER.info("Satellite %s at %s:%d; disabled in Home Assistant, so left alone", mac, ip, port)
+            return
+        self._start_session(device)
 
     def _follow_disabled(self) -> None:
         """Let go of a satellite disabled in Home Assistant, for another app
@@ -1958,6 +2213,7 @@ class VoiceIncubatorApp:
                         _LOGGER.warning("Connect failed (%s); retrying every %.0fs", err, backoff)
                     else:
                         _LOGGER.debug("Connect failed (%s); retrying in %.0fs", err, backoff)
+                    self._follow_mac(session.key)  # a listed address may point elsewhere now
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, self.options.max_reconnect_seconds)
                     continue
@@ -2003,6 +2259,7 @@ class VoiceIncubatorApp:
                     # mDNS finds it where it is now.
                     _LOGGER.warning("Satellite %s: %s; its last address is forgotten", session.key, wrong)
                     self._forget_address(session.key, session.host, session.port)
+                    self._follow_mac(session.key)  # a listed address finds where it is now
                     return
 
                 # A connection that barely lived means something is wrong that
@@ -3865,7 +4122,9 @@ class VoiceIncubatorApp:
         a TTS entity that fails. An LLM agent's answer (Streamed) is said a
         sentence at a time as it comes, by either.
         ``quiet`` (at night): by Piper, quieter (voice_incubator/night.py).
-        ``satellite``: as it says this (voice_for, agent_voice); else as it is."""
+        ``satellite``: as it says this (voice_for, agent_voice); else as it is.
+        What was said is what the satellite says again, asked to repeat it
+        (last_said)."""
         satellite = satellite or self.satellite(session.satellite)
         voice = satellite.voice
         streamed = text if isinstance(text, Streamed) else None
@@ -3881,6 +4140,7 @@ class VoiceIncubatorApp:
                     await self._quiet(session, close=True)
                     if coming is None:
                         await self._speak(session, satellite, target, " ".join(pieces), record)
+                        said.extend(pieces)
                     else:
                         await self._speak_stream(session, satellite, target, coming, said, record)
                     return
@@ -3916,7 +4176,7 @@ class VoiceIncubatorApp:
                             if "language" not in timing:
                                 timing["language"] = await self.voices.tts_language(tts, voice.tts_language)
                             encoded = await self.hass.text_to_speech(tts, piece, timing["language"], voice.tts_voice)
-                            audio = await asyncio.to_thread(audio_to_pcm, BytesIO(encoded), rate)
+                            audio = await asyncio.to_thread(audio_to_pcm, encoded, rate)
                             if not audio:
                                 raise HassError("empty TTS audio")
                             timing["tts"] = tts
@@ -3966,6 +4226,8 @@ class VoiceIncubatorApp:
                         pieces=len(said), **({"streamed": True} if streamed is not None else {}),
                     )
         finally:
+            if said and session.satellite:
+                self._last_said[session.satellite] = " ".join(said)
             if streamed is not None:
                 streamed.cancel()  # the call ended before the answer: the agent stops too
 
@@ -4695,19 +4957,59 @@ class VoiceIncubatorApp:
         for key in keys:
             self._timer_finished(key, dict(entry))
 
-    async def _ring(self, session: Session) -> None:
+    def _timer_removed(self, timer_id: str) -> None:
+        """A timer was removed from its list in Home Assistant (the timers
+        card's Close): ringing, it rings no more there -- the ring stops
+        once no timer it rang for is left."""
+        for session in list(self.sessions.values()):
+            if session.ringing is None or session.ringing.done():
+                continue
+            left = [t for t in session.ringing_timers if str(t.get("timer_id")) != timer_id]
+            if len(left) == len(session.ringing_timers):
+                continue
+            session.ringing_timers = left
+            if not left:
+                _LOGGER.info("[%s] Timer removed in Home Assistant: stopped", session)
+                session.ring_stopped_by = "home_assistant"
+                session.ringing.cancel()
+
+    def _ring_from_hass(self, key: str, on: bool) -> None:
+        """The satellite's Timer ringing switch, turned off in Home Assistant
+        (stop the ringing, as "stop" would) or on (ring it, with no timer
+        to name)."""
+        session = self.sessions.get(key)
+        ringing = session is not None and session.ringing is not None and not session.ringing.done()
+        if not on:
+            if ringing:
+                _LOGGER.info("[%s] Timer stopped from Home Assistant", session)
+                session.ring_stopped_by = "home_assistant"
+                session.ringing.cancel()
+            return
+        if ringing:
+            return
+        if session is None or session.writer is None:
+            _LOGGER.warning("Home Assistant asked %s to ring, which is not connected", key)
+            return
+        _LOGGER.info("[%s] Ringing, asked by Home Assistant", session)
+        session.ringing_timers = []
+        session.ringing = asyncio.ensure_future(self._ring(session, asked_by="home_assistant"))
+
+    async def _ring(self, session: Session, asked_by: str = "") -> None:
         """Ring, say which timer finished (an alarm's or a reminder's own
         sentence), then ring on until someone says "stop" (or wakes the
         satellite), or for ``timer_ring_seconds``; a reminder rings once. The
         ring is on the area's instrument (Speech.ring). Every satellite on
         the timer's list rings it -- the area's -- and stopped on one, it
-        stops on the others (``_stop_rings``)."""
+        stops on the others (``_stop_rings``). Asked for by Home Assistant
+        (``asked_by``), there is no timer: it rings alone. Its Timer ringing
+        switch is on meanwhile."""
         if session.intercom is not None:
             await self.end_intercom(session.intercom, "a timer")
         record = self.calls.begin("timer", self.satellite(session.satellite).as_dict())
         deadline = time.monotonic() + self.options.timer_ring_seconds
         stopped_by = "timeout"
         session.ring_stopped_by = ""
+        self.integration.set_ringing(session.satellite, True)
         try:
             # Not over someone's command.
             while session.call is not None and time.monotonic() < deadline:
@@ -4717,8 +5019,8 @@ class VoiceIncubatorApp:
                 await self._push_models(session, [stop], first_slot=len(session.wake_words) + 1)
             ringing = list(session.ringing_timers)
             names = [t.get("name") for t in ringing]
-            record.stage("timer_ringing", timers=ringing)
-            alert = {"timers": len(names), "name": names[-1] or ""}
+            record.stage("timer_ringing", timers=ringing, **({"by": asked_by} if asked_by else {}))
+            alert = {"timers": len(names), "name": (names[-1] if names else None) or ""}
             if session.device.timer_names and len(names) > 1:
                 alert["names"] = [name or "" for name in names]
                 if len(json.dumps({"type": "timer_ringing", "data": alert})) > MAX_PAYLOAD:
@@ -4731,14 +5033,11 @@ class VoiceIncubatorApp:
             here = self.satellite(session.satellite).settings
             ring = await self.speech.ring(here["instrument"], here["pitch"])
             await self._play(session, ring, paced=True)
-            await self._say(session, " ".join(said), paced=True)
-            while (
-                time.monotonic() < deadline
-                and session.writer is not None
-                and not all(t.get("once") for t in session.ringing_timers)
-            ):
+            if said:
+                await self._say(session, " ".join(said), paced=True)
+            while time.monotonic() < deadline and session.writer is not None and not _said_once(session.ringing_timers):
                 await self._play(session, ring, paced=True)
-            if all(t.get("once") for t in session.ringing_timers):
+            if _said_once(session.ringing_timers):
                 stopped_by = "said"
         except asyncio.CancelledError:
             stopped_by = session.ring_stopped_by or "stop"
@@ -4753,6 +5052,7 @@ class VoiceIncubatorApp:
             session.ringing_timers = []
             if stopped_by not in ("timeout", "said", "elsewhere"):
                 self._stop_rings(session, rung)
+            self.integration.set_ringing(session.satellite, False)
             self._spawn(self._after_ring(session))
 
     def _stop_rings(self, session: Session, rung: set[str]) -> None:
@@ -4794,6 +5094,11 @@ class VoiceIncubatorApp:
                 heard = None if session.heard_at is None else round(now - session.heard_at, 1)
                 out.append({"key": key, "name": satellite.name, "area_id": satellite.area_id, "heard": heard})
         return sorted(out, key=lambda s: str(s["name"]).lower())
+
+    def last_said(self, key: str) -> str | None:
+        """What this satellite said last since the app started (None:
+        nothing), to say again."""
+        return self._last_said.get(key)
 
     def announce(self, keys: list[str], text: str, source: str) -> None:
         """Say ``text`` on these satellites, each once it is free."""

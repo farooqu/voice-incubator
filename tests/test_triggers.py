@@ -130,6 +130,16 @@ def test_sentences_are_examples_or_matched_on_the_transcript():
     assert odd.examples == ("everyone sleep now", "everyone now sleep")
 
 
+@pytest.mark.parametrize(("code", "sentence"), [("de", "musik pause"), ("nl", "muziek pauze")])
+def test_sentences_are_examples_in_a_language_with_compounds(code, sentence):
+    """German's and Dutch's compound words ("licht" of "Küchenlicht") are no
+    trigger's keywords: its sentences are still heard as examples (#47)."""
+    languages.use(code)
+    assert languages.current().adapt.get("compounds")
+    [pause] = triggers.prepare([trigger("sentence:p", "Pause", sentence)])
+    assert pause.examples == (sentence,) and pause.transcript == ()
+
+
 def test_command_ids():
     assert GOOD_NIGHT.command_id == "trigger_1"
     assert trigger("automation:automation.party", "Party").command_id == "trigger_automation_party"

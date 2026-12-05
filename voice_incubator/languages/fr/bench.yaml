@@ -72,6 +72,7 @@ sentences:
   - ["Annule le minuteur.", cancel_timer, {}, "a timer"]
   - ["Combien de temps reste-t-il sur le minuteur ?", timer_status, {}, "a timer question"]
   - ["Laisse tomber.", never_mind, {}, "an example sentence"]
+  - ["Répète ça.", repeat, {}, "what was said last, again"]
   # People, sensors, satellites.
   - ["Qui suis-je ?", who_am_i, {}, "an example sentence"]
   - ["Quelle est la température extérieure ?", sensor_value, {entity: [sensor.temperature_exterieure]}, "a sensor by name"]

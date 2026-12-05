@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# German: distractors.en.txt's, said as German speakers say them.
+schalte das licht ein
+mach das licht im flur aus
+schalte die lampe auf der terrasse ein
+dimme das licht
+mach das licht heller
+stell das licht auf warmweiß
+mach das licht lila
+ist das licht unten aus
+schalte den ventilator ein
+stell den ventilator auf mittlere stufe
+mach die heizung an
+stell die temperatur auf 21 grad
+wie warm ist es drinnen
+mach es kühler
+schalte die klimaanlage aus
+ist die luftfeuchtigkeit hoch
+öffne die jalousien
+schließ die vorhänge im wohnzimmer
+öffne das garagentor
+schließ die hintertür ab
+schließ die haustür auf
+ist das fenster offen
+ist die hintertür abgeschlossen
+schalte die alarmanlage scharf
+schalte die alarmanlage unscharf
+zeig mir die kamera an der haustür
+wer ist an der tür
+starte den staubsauger
+ist die spülmaschine fertig
+schalte die kaffeemaschine ein
+heize den ofen auf 180 grad vor
+schalte den fernseher aus
+mach den fernseher im schlafzimmer an
+spiel etwas musik
+spiel jazz in der küche
+spiel das nächste lied
+geh zum vorherigen titel zurück
+pausiere die musik
+setz die wiedergabe fort
+stopp die musik
+leiser
+stell die lautstärke auf 30 prozent
+schalte den fernseher stumm
+schalte den lautsprecher wieder laut
+was ist das für ein lied
+spiel die nachrichten
+spiel meine playlist
+spiel meine musik zufällig
+stell einen timer auf fünf minuten
+starte einen timer für eine halbe stunde
+brich den timer ab
+wie viel zeit ist noch übrig
+pausiere den timer
+stell einen wecker auf 6 uhr
+lösch meinen wecker
+schlummern
+wie spät ist es
+welches datum ist heute
+welcher tag ist morgen
+wie ist das wetter
+wird es morgen sonnig
+wie windig ist es draußen
+wie ist die wettervorhersage
+erinnere mich daran milch zu kaufen
+was sind meine erinnerungen für morgen
+trag einen termin in meinen kalender ein
+was steht heute in meinem kalender
+wann ist mein nächstes meeting
+setz eier auf die einkaufsliste
+was steht auf der to do liste
+nimm milch von meiner einkaufsliste
+ruf mama an
+schick eine nachricht an johannes
+lies meine nachrichten vor
+was gibt es heute neues
+erzähl mir einen witz
+wie geht es dir
+danke
+vergiss es
+stopp
+abbrechen
+hilfe
+was kannst du alles
+guten morgen
+ich bin zu hause
+ich gehe schlafen
+was ist die hauptstadt von frankreich
+wie hoch ist der mount everest
+wer ist der bundeskanzler
+wie weit ist der mond entfernt
+was ist 7 mal 8
+rechne 10 meilen in kilometer um
+was heißt hallo auf spanisch
+was bedeutet serendipität
+wie alt ist das universum
+wie viele einwohner hat kanada
+finde mein handy
+wo ist mein auto
+wie viel akku hat mein handy noch
+ist jemand zu hause
+schalte den nachtmodus ein
+starte den film
+führe die gute nacht szene aus
+aktiviere den abwesenheitsmodus

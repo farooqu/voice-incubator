@@ -46,6 +46,7 @@ brighten the screen: null
 broadcast in the kitchen dinner is ready: {"command": "announce", "slots": {"area": ["kitchen"], "message": "dinner is ready"}}
 can i get some light in the living room: null
 can you play something by the beatles: {"command": "play_music_here", "slots": {"query": "something by the beatles"}}
+can you repeat that: {"command": "repeat"}
 cancel all my timers: null
 cancel all timers: null
 cancel the 30 minute timer: null
@@ -58,6 +59,7 @@ check off call the plumber on the to do list: {"command": "todo_check", "slots":
 check off fix the gate on my to do list: {"command": "todo_check_mine", "slots": {"item": "fix the gate"}}
 close the curtains to 15 percent: {"command": "cover_position_here", "slots": {"device_class": "curtain", "percentage": 15}}
 close the curtains to 50 percent: {"command": "cover_position_here", "slots": {"device_class": "curtain", "percentage": 50}}
+come again: {"command": "repeat"}
 could you turn on the lights for me please: null
 count down five minutes for the eggs: null
 crank it up: null
@@ -139,6 +141,7 @@ next song: {"command": "next_track_here"}
 note that i have to pay the electric bill: null
 open the blinds to 50 percent: {"command": "cover_position_here", "slots": {"device_class": "blind", "percentage": 50}}
 open the curtains to 50 percent: {"command": "cover_position_here", "slots": {"device_class": "curtain", "percentage": 50}}
+pardon: {"command": "repeat"}
 pause: {"command": "pause_music_here"}
 pause my timer: null
 pause the music: {"command": "pause_music_here", "slots": {"kind": "music"}}
@@ -169,8 +172,12 @@ remind me to call mom please: {"command": "remind_me", "slots": {"entity": ["tod
 remind me to feed it: {"command": "remind_me", "slots": {"entity": ["todo.reminders"], "reminder": "feed it"}}
 remind me to water the plants: {"command": "remind_me", "slots": {"entity": ["todo.reminders"], "reminder": "water the plants"}}
 remove call the plumber from my to do list: {"command": "todo_remove_mine", "slots": {"item": "call the plumber"}}
+repeat: {"command": "repeat_all_here"}
+repeat that: {"command": "repeat"}
+repeat this song: {"command": "repeat_one_here"}
 resume: {"command": "resume_music_here"}
 resume the music: {"command": "resume_music_here", "slots": {"kind": "music"}}
+say that again: {"command": "repeat"}
 scratch the butter from my shopping list: null
 secure the house: null
 see the lights to 16 percent: {"command": "set_brightness_here", "slots": {"percentage": 16}}
@@ -405,6 +412,7 @@ wake me up at six: null
 we don't need apples anymore: null
 we need milk: null
 we're out of coffee: null
+what did you say: {"command": "repeat"}
 what is my name: {"command": "who_am_i"}
 what is on our to do list: {"command": "todo_items"}
 what is the temperature in the living room: null

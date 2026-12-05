@@ -70,6 +70,7 @@ sentences:
   - ["Anuluj minutnik.", cancel_timer, {}, "a timer"]
   - ["Ile czasu zostało na minutniku?", timer_status, {}, "a timer question"]
   - ["Nieważne.", never_mind, {}, "an example sentence"]
+  - ["Powtórz to.", repeat, {}, "what was said last, again"]
   # The thermostat (the home's: its implied target), covers by position,
   # brightness by a step, the white's color.
   - ["Ustaw temperaturę na dwadzieścia jeden stopni.", set_temperature_here, {temperature: 21}, "the home's thermostat"]

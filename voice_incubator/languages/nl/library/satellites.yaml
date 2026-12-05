@@ -1,5 +1,6 @@
 # Satellites (Dutch), as the English library's satellites.yaml: announcements
-# between them, the intercom, a satellite's own volume, and never mind.
+# between them, the intercom, a satellite's own volume, never mind, and the
+# last thing said, again.
 #
 # An announcement is said on the other satellites, after a chime: those in the
 # area or on the floor named, or every one when that is said ("everywhere").
@@ -115,3 +116,13 @@ commands:
     # default nothing said, not even a sound: the satellite stops listening.
     # Give it a response (Only respond) or a beep to hear that it did.
     examples: [laat maar, laat maar zitten, vergeet het, annuleer, niets, niks]
+
+  repeat:
+    title: Repeat that
+    icon: mdi:replay
+    description: nog eens zeggen wat de satelliet het laatst zei
+    # Said whole only, as never mind: "repeat this song" is the music's. What
+    # this satellite said last -- an answer, an announcement, a timer -- said
+    # again; with nothing said yet (since the app started), it says so.
+    examples: [herhaal dat, zeg dat nog eens, zeg het nog eens, wat zei je, kun je dat herhalen, pardon]
+    repeat: last

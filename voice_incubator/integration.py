@@ -2,7 +2,9 @@
 
 The integration (OHF-Voice/integration-voice-incubator, installed from the
 Marketplace) gives each satellite a device of its own -- with its own area -- and
-a voice_timer_list entity for its timers. The app:
+a timer list for its timers: Home Assistant's own ``timer_list`` entity, or,
+from an integration before Home Assistant 2026.12 had them, its copy
+(``voice_timer_list``). Which it is, is the entity id's domain. The app:
 
 * sets the integration up if it is installed but not yet configured (its config
   flow asks nothing);
@@ -11,15 +13,20 @@ a voice_timer_list entity for its timers. The app:
   remembers (away, disabled, or not the satellite ``--host`` names), it looks
   them up (``voice_incubator/satellites/list``) and makes none: a device removed
   in Home Assistant stays removed until its satellite is served again;
-* follows each timer list (``voice_timer_list/item/subscribe``): which timers are
-  running, for matching timer commands and for recognizing their names, and
-  which finish, to ring the satellites -- every satellite in an area shares
-  the area's list, one in no area has its own;
+* follows each timer list (``timer_list/item/subscribe``): which timers are
+  running, for matching timer commands and for recognizing their names, which
+  finish, to ring the satellites -- every satellite in an area shares the
+  area's list, one in no area has its own -- and which are removed (from
+  Home Assistant's timers card, say), to stop their ringing;
 * asks which areas are on do not disturb (``voice_incubator/do_not_disturb``: a
   switch for each satellite's area) before it sends something there;
 * follows each area's night mode switch (the same command lists them; their
   states with ``subscribe_entities``): ``night`` is the areas on, and
   ``on_night_changed`` hears when that changes (voice_incubator/night.py).
+* says when a satellite starts and stops ringing
+  (``voice_incubator/satellites/ringing``), for its Timer ringing switch, and
+  hears that switch turned on or off in Home Assistant
+  (``voice_incubator/satellites/subscribe``): ``on_ring``.
 
 All of it is renewed on every reconnection to Home Assistant.
 """
@@ -38,6 +45,12 @@ _LOGGER = logging.getLogger(__name__)
 
 DOMAIN, OLD_DOMAIN = INTEGRATION_DOMAINS
 RUNNING = ("active", "paused")
+
+
+def list_domain(timer_list: str) -> str:
+    """A timer list's domain, for its websocket commands and actions:
+    ``timer_list``, or an older integration's ``voice_timer_list``."""
+    return timer_list.split(".", 1)[0]
 
 STATES = {
     "not_loaded": "is not loaded",
@@ -76,11 +89,21 @@ class Integration:
         on_finished: Callable[[str, dict[str, Any]], Awaitable[None] | None],
         on_timers_changed: Callable[[], None],
         on_night_changed: Callable[[], None] | None = None,
+        on_ring: Callable[[str, bool], None] | None = None,
+        on_timer_removed: Callable[[str], None] | None = None,
     ) -> None:
         self.hass = hass
         self.on_finished = on_finished
         self.on_timers_changed = on_timers_changed
         self.on_night_changed = on_night_changed
+        self.on_ring = on_ring
+        """A satellite's Timer ringing switch turned on (ring it) or off (stop it)."""
+        self.on_timer_removed = on_timer_removed
+        """A timer removed from its list, by its id."""
+        self.ringing: set[str] = set()
+        """The satellites ringing now, as told to Home Assistant."""
+        self._app_watch: int | None = None
+        self._said_no_ringing = False
         self.night: set[str] = set()
         """The areas whose night mode is on."""
         self._night_switches: dict[str, str] = {}
@@ -91,7 +114,7 @@ class Integration:
 
         self.links: dict[str, SatelliteLink] = {}
         self.timers: dict[str, dict[str, dict[str, Any]]] = {}
-        """Timer list -> timer id -> timer, as voice_timer_list reports them."""
+        """Timer list -> timer id -> timer, as the timer list reports them."""
 
         self._wanted: dict[str, str] = {}
         """The satellites it serves now, by name: registered."""
@@ -115,8 +138,10 @@ class Integration:
         # Subscriptions died with the old connection.
         self._subscriptions.clear()
         self._night_switches, self._night_watch = {}, None
+        self._app_watch = None
         await self.ensure()
         await self.sync()
+        await self._listen()
 
     async def ensure(self) -> None:
         """Set the integration up if it is installed but not configured.
@@ -241,6 +266,8 @@ class Integration:
                 timer = event["timer"]
                 if event.get("event_type") == "removed":
                     timers.pop(timer["timer_id"], None)
+                    if self.on_timer_removed is not None:
+                        self.on_timer_removed(str(timer["timer_id"]))
                 else:
                     timers[timer["timer_id"]] = timer
                 if event.get("event_type") == "finished":
@@ -253,7 +280,7 @@ class Integration:
 
         try:
             self._subscriptions[timer_list] = await self.hass.subscribe(
-                {"type": "voice_timer_list/item/subscribe", "entity_id": timer_list}, handler
+                {"type": f"{list_domain(timer_list)}/item/subscribe", "entity_id": timer_list}, handler
             )
         except (HassError, ConnectionError, OSError, TimeoutError) as err:
             _LOGGER.warning("Could not follow %s: %s", timer_list, err)
@@ -282,6 +309,59 @@ class Integration:
                 if t.get("status") in RUNNING and t.get("name")
             }
         )
+
+    # ------------------------------------------------------------- ringing
+
+    async def _listen(self) -> None:
+        """Hear what Home Assistant asks of the satellites (their Timer
+        ringing switches), and tell it which are ringing now."""
+        if not self.ready or self._app_watch is not None:
+            return
+
+        def asked(event: dict[str, Any]) -> None:
+            if event.get("type") == "ring" and event.get("satellite") and self.on_ring is not None:
+                self.on_ring(str(event["satellite"]), bool(event.get("on")))
+
+        try:
+            self._app_watch = await self.hass.subscribe({"type": self.hass.command("satellites/subscribe")}, asked)
+        except HassError as err:
+            self._no_ringing(err)
+            return
+        except (ConnectionError, OSError, TimeoutError) as err:
+            _LOGGER.warning("Could not follow the Timer ringing switches: %s", err)
+            return
+        for key in sorted(self.ringing):
+            await self._report(key)
+
+    def set_ringing(self, key: str, ringing: bool) -> None:
+        """The satellite started ringing, or stopped: its switch follows."""
+        if (key in self.ringing) == ringing:
+            return
+        if ringing:
+            self.ringing.add(key)
+        else:
+            self.ringing.discard(key)
+        if self.ready:
+            asyncio.ensure_future(self._report(key))
+
+    async def _report(self, key: str) -> None:
+        """Whether the satellite is ringing now (not when asked: the last
+        report says how it is)."""
+        try:
+            await self.hass.call(
+                {"type": self.hass.command("satellites/ringing"), "satellite": key, "ringing": key in self.ringing},
+                timeout=5,
+            )
+        except HassError as err:
+            self._no_ringing(err)
+        except (ConnectionError, OSError, TimeoutError) as err:
+            _LOGGER.debug("Could not say whether %s is ringing: %s", key, err)
+
+    def _no_ringing(self, err: Exception) -> None:
+        """An integration from before the Timer ringing switches: said once."""
+        if not self._said_no_ringing:
+            self._said_no_ringing = True
+            _LOGGER.warning("No Timer ringing switches (update the Voice Incubator integration): %s", err)
 
     # ------------------------------------------------------ do not disturb
 
@@ -354,7 +434,7 @@ class Integration:
         if link is None or not link.timer_list:
             return []
         result = await self.hass.call(
-            {"type": "voice_timer_list/item/list", "entity_id": link.timer_list}
+            {"type": f"{list_domain(link.timer_list)}/item/list", "entity_id": link.timer_list}
         )
         timers = result.get("timers", [])
         self.timers[link.timer_list] = {t["timer_id"]: t for t in timers}

@@ -1,6 +1,6 @@
 # Timers (Polish), as the English library's timers.yaml: on the satellite
 # that set them. They need the Voice Incubator integration in Home
-# Assistant, which gives each satellite a voice_timer_list; the app starts,
+# Assistant, which gives each satellite a timer list; the app starts,
 # matches and rings them. A timer is picked out by:
 #   timer_name  a running timer's name: "anuluj minutnik pizza"
 #   timer       free text, for naming a new timer, or matched loosely to the

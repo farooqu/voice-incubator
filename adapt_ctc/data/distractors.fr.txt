@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# French: distractors.en.txt's, said as French speakers say them.
+allume la lumière
+éteins la lumière du couloir
+allume la lampe de la terrasse
+baisse la lumière
+mets la lumière plus fort
+mets la lumière en blanc chaud
+mets la lumière en violet
+est-ce que la lumière est éteinte en bas
+allume le ventilateur
+mets le ventilateur en vitesse moyenne
+allume le chauffage
+règle la température à 21 degrés
+quelle température fait-il à l'intérieur
+rafraîchis la pièce
+éteins la climatisation
+est-ce que l'humidité est élevée
+ouvre les stores
+ferme les rideaux du salon
+ouvre le garage
+verrouille la porte de derrière
+déverrouille la porte d'entrée
+est-ce que la fenêtre est ouverte
+est-ce que la porte de derrière est fermée à clé
+active l'alarme
+désactive l'alarme
+montre-moi la caméra de la porte d'entrée
+qui est à la porte
+lance l'aspirateur
+est-ce que le lave-vaisselle a fini
+allume la cafetière
+préchauffe le four à 180 degrés
+éteins la télé
+allume la télé de la chambre
+mets de la musique
+mets du jazz dans la cuisine
+chanson suivante
+reviens au morceau précédent
+mets la musique en pause
+reprends la lecture
+arrête la musique
+baisse le volume
+mets le volume à 30 pour cent
+coupe le son de la télé
+remets le son de l'enceinte
+c'est quoi cette chanson
+mets les informations
+mets ma playlist
+mets ma musique en aléatoire
+mets un minuteur de cinq minutes
+lance un minuteur d'une demi-heure
+annule le minuteur
+combien de temps reste-t-il
+mets le minuteur en pause
+mets un réveil à 6 heures
+annule mon réveil
+rappelle-moi dans quelques minutes
+quelle heure est-il
+quelle est la date aujourd'hui
+quel jour sommes-nous demain
+quel temps fait-il
+est-ce qu'il fera beau demain
+est-ce qu'il y a du vent dehors
+quelles sont les prévisions météo
+rappelle-moi d'acheter du lait
+quels sont mes rappels pour demain
+ajoute un événement à mon agenda
+qu'est-ce que j'ai dans mon agenda aujourd'hui
+c'est quand ma prochaine réunion
+ajoute des œufs à la liste de courses
+qu'est-ce qu'il y a sur la liste de choses à faire
+enlève le lait de ma liste de courses
+appelle maman
+envoie un message à jean
+lis mes messages
+quelles sont les nouvelles aujourd'hui
+raconte-moi une blague
+comment ça va
+merci
+laisse tomber
+stop
+annule
+aide
+qu'est-ce que tu sais faire
+bonjour
+je suis rentré
+je vais me coucher
+quelle est la capitale de la france
+quelle est la hauteur de l'everest
+qui est le président
+à quelle distance est la lune
+combien font 7 fois 8
+convertis 10 miles en kilomètres
+comment dit-on bonjour en espagnol
+définis sérendipité
+quel âge a l'univers
+combien d'habitants y a-t-il au canada
+trouve mon téléphone
+où est ma voiture
+combien de batterie reste-t-il sur mon téléphone
+est-ce qu'il y a quelqu'un à la maison
+active le mode nuit
+lance le film
+lance la scène bonne nuit
+active le mode absence

@@ -77,6 +77,12 @@ class FakeSatellite:
     """Every HANGUP's ``listen``: whether the app wanted an answer."""
     configs: list[dict] = field(default_factory=list)
     """Every CONFIG, with ``"models_before"``: how many MODEL_CLEARs came first."""
+    one_client: bool = False
+    """As the VPE's firmware: a connection while one is open is closed at
+    once (``refused``), and one the app closed is seen gone only after
+    ``notices_close`` (the firmware's next loop), then closed here too."""
+    notices_close: float = 0.0
+    refused: int = 0
 
     def __post_init__(self) -> None:
         self.ready = asyncio.Event()
@@ -89,6 +95,10 @@ class FakeSatellite:
         self._in_call = False
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.one_client and self._writer is not None:
+            self.refused += 1
+            writer.close()
+            return
         self._writer = writer
         hello = {"name": self.name, "mac": self.mac}
         if self.model_slots is not None:
@@ -111,6 +121,9 @@ class FakeSatellite:
         except (asyncio.IncompleteReadError, ConnectionError):
             _LOGGER.info("App disconnected")
         finally:
+            if self.one_client:
+                await asyncio.sleep(self.notices_close)
+                writer.close()
             self._writer = None
             if self._streaming is not None:
                 self._streaming.cancel()

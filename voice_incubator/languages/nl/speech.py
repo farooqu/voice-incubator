@@ -141,6 +141,10 @@ INTERCOM_FIRMWARE = "De intercom heeft nieuwere firmware nodig op beide satellie
 INTERCOM_HERE = "Daar ben je nu."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "Ik heb nog niets gezegd."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Keuken",

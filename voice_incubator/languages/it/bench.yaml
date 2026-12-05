@@ -70,6 +70,7 @@ sentences:
   - ["Annulla il timer.", cancel_timer, {}, "a timer"]
   - ["Quanto manca al timer?", timer_status, {}, "a timer question"]
   - ["Lascia perdere.", never_mind, {}, "an example sentence"]
+  - ["Ripetilo.", repeat, {}, "what was said last, again"]
 
   # Climate
   - ["Imposta la temperatura a venti gradi.", set_temperature_here, {temperature: 20}, "the home's thermostat"]

@@ -204,6 +204,64 @@ def test_devices_from_before_have_their_names_where_they_were_heard(english, tmp
     assert json.loads((tmp_path / "commands.before-names.json").read_text()) == before
 
 
+def test_each_language_starts_with_the_starter_commands(english, tmp_path):
+    """A home first run in English, then in German: German gets the time,
+    the date and never mind too, beside English's -- once, so what is
+    deleted stays deleted, in either language."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    Store(tmp_path).document()  # a new home, in English
+    languages.use("de")
+    store = Store(tmp_path)  # the app started again, in German
+    compiled = store.load()
+    assert list(compiled.commands) == ["what_time_de", "what_date_de", "never_mind_de"]
+    assert compiled.hidden == {"what_time": "en", "what_date": "en", "never_mind": "en"}
+    saved = json.loads((tmp_path / "commands.json").read_text())
+    assert "started" not in saved and saved["version"] == 3  # as 0.3.6 reads it
+    assert saved["commands"]["what_time_de"] == {"from": "time/what_time", "language": "de"}
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"starters_given": ["en", "de"]}
+    store.delete_command("never_mind_de")
+    assert "never_mind_de" not in Store(tmp_path).load().commands  # deleted: not back
+    languages.use("en")
+    assert list(Store(tmp_path).load().commands) == ["what_time", "what_date", "never_mind"]
+
+
+def test_starters_given_are_kept_with_the_settings(english, tmp_path):
+    """settings.json's other settings stay, and the app's settings have
+    which languages were given the starter commands, saved with them."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    (tmp_path / "settings.json").write_text(json.dumps({"verbosity": "brief"}))
+    store = Store(tmp_path)
+    store.load_extras()
+    store.load()
+    assert store.settings["starters_given"] == ["en"]
+    store.save_settings()
+    assert json.loads((tmp_path / "settings.json").read_text())["starters_given"] == ["en"]
+    assert json.loads((tmp_path / "settings.json").read_text())["verbosity"] == "brief"
+
+
+def test_a_home_from_before_starts_in_a_language_it_has_no_commands_in(english, tmp_path):
+    """A home from before the starter commands came in each language: its
+    commands file's language, and those it has commands in, had them
+    (deleted or not); another gets them the first time the app runs in it."""
+    import json  # pylint: disable=import-outside-toplevel
+
+    before = {"version": 3, "language": "en", "names": {}, "lists": {}, "commands": {
+        "what_time": {"from": "time/what_time"},
+        "vergiss_es": {"description": "nichts tun", "examples": ["vergiss es"], "language": "de"},
+    }}
+    (tmp_path / "commands.json").write_text(json.dumps(before))
+    languages.use("de")
+    assert list(Store(tmp_path).load().commands) == ["vergiss_es"]  # German had them
+    assert json.loads((tmp_path / "commands.json").read_text()) == before  # unchanged
+    assert json.loads((tmp_path / "settings.json").read_text()) == {"starters_given": ["en", "de"]}
+    languages.use("fr")
+    assert list(Store(tmp_path).load().commands) == ["what_time_fr", "what_date", "never_mind"]
+    languages.use("en")
+    assert list(Store(tmp_path).load().commands) == ["what_time"]  # deleted before: still
+
+
 def test_name_clashes_are_names_two_devices_have_where_they_are_heard():
     from voice_incubator.store import Device, name_clashes  # pylint: disable=import-outside-toplevel
 
@@ -327,6 +385,29 @@ def test_every_language_has_englishs_lists(code):
     for name, values in english.items():
         assert set(own[name]) == set(values), f"{code} {name}: {sorted(set(values) ^ set(own[name]))}"
         assert all(own[name][value] for value in values), f"{code} {name}: a value said no way"
+
+
+@pytest.mark.parametrize("code", languages.codes())
+def test_every_language_has_englishs_everyday_requests(code):
+    """Each language's everyday requests (adapt_ctc/data/distractors.*.txt),
+    as many as English's: what meaning weighs a command against, so that
+    "Display an" isn't Never mind for want of anything else (#38). Its
+    never-mind requests are Never mind's own examples, so a home with Never
+    mind drops them (embedding_distractor_cutoff) rather than lose to them."""
+    from adapt_ctc.embedding import distractors  # pylint: disable=import-outside-toplevel
+    from adapt_ctc.template import expand  # pylint: disable=import-outside-toplevel
+    from voice_incubator.library import load_library  # pylint: disable=import-outside-toplevel
+
+    english, own = distractors("en"), distractors(code)
+    assert len(own) == len(english) and len(set(own)) == len(own), code
+    languages.use(code)
+    try:
+        [entry] = [e for e in load_library() if e["id"] == "never_mind"]
+        examples = {s for text in entry["spec"]["examples"] for s in expand(str(text))}
+    finally:
+        languages.use(languages.DEFAULT)
+    never_minds = [own[english.index(line)] for line in ("never mind", "cancel that")]
+    assert set(never_minds) <= examples, f"{code}: {sorted(set(never_minds) - examples)}"
 
 
 def test_what_is_said_is_the_apps_language(english, monkeypatch):

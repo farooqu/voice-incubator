@@ -36,7 +36,7 @@ function h(tag, attrs, ...children) {
 
 // Icons: a command's own (icon: mdi:…), else one for what it does. ICONS is
 // the subset of Material Design Icons in icons.js (scripts/make_icons.py).
-const KIND_ICONS = { respond: "mdi:message-text-outline", action: "mdi:flash-outline", script: "mdi:script-text-outline", scene: "mdi:palette", timer: "mdi:timer-outline", music: "mdi:music", announce: "mdi:bullhorn", intercom: "mdi:phone-in-talk", trigger: "mdi:home-assistant", nothing: "mdi:close-circle-outline" };
+const KIND_ICONS = { respond: "mdi:message-text-outline", action: "mdi:flash-outline", script: "mdi:script-text-outline", scene: "mdi:palette", timer: "mdi:timer-outline", music: "mdi:music", announce: "mdi:bullhorn", intercom: "mdi:phone-in-talk", repeat: "mdi:replay", trigger: "mdi:home-assistant", nothing: "mdi:close-circle-outline" };
 
 // Whether a response says something when done: a plain one, or done's.
 const respondsWhenDone = (response) => Boolean(typeof response === "string" ? response
@@ -44,7 +44,7 @@ const respondsWhenDone = (response) => Boolean(typeof response === "string" ? re
 
 function kindOf(spec) {
   return spec.script ? "script" : spec.scene ? "scene" : spec.timer ? "timer" : spec.music ? "music"
-    : spec.announce ? "announce" : spec.intercom ? "intercom" : spec.action ? "action"
+    : spec.announce ? "announce" : spec.intercom ? "intercom" : spec.repeat ? "repeat" : spec.action ? "action"
     : respondsWhenDone(spec.response) ? "respond" : "nothing";
 }
 
@@ -992,21 +992,22 @@ async function pageCommand(id, prefill, query) {
   function behaviorEditor(target, yamlBox) {
     const wrap = h("div");
     const current = () => (target.script ? "script" : target.scene ? "scene" : target.intent ? "intent" : target.timer ? "timer" : target.music ? "music"
-      : target.announce ? "announce" : target.intercom ? "intercom"
+      : target.announce ? "announce" : target.intercom ? "intercom" : target.repeat ? "repeat"
       : (yamlBox.value || "").trim() ? "action" : respondsWhenDone(target.response) ? "respond" : "nothing");
     let mode = current();
     function render() {
-      const choices = [["respond", "Only respond"], ["script", "Run a script"], ["scene", "Activate a scene"], ["action", "Run an action"], ["intent", "Run an intent"], ["timer", "A timer"], ["music", "Music"], ["announce", "Announce"], ["intercom", "Intercom"], ["nothing", "Nothing"]];
+      const choices = [["respond", "Only respond"], ["script", "Run a script"], ["scene", "Activate a scene"], ["action", "Run an action"], ["intent", "Run an intent"], ["timer", "A timer"], ["music", "Music"], ["announce", "Announce"], ["intercom", "Intercom"], ["repeat", "Repeat"], ["nothing", "Nothing"]];
       const radios = h("div", { class: "row" }, ...choices.map(([value, label]) => h("label", {},
         h("input", { type: "radio", name: `do-${Math.random()}`, checked: mode === value, onchange: () => {
           // Responses for outcomes only the old kind had go (a script's own stay with an action).
           const scripted = (m) => m === "script" || m === "action";
-          const own = { intent: [...INTENT_OUTCOMES, "do_not_disturb"], announce: ["done", "no_satellites", "do_not_disturb", "failed"], intercom: ["done", "no_satellites", "here", "busy", "needs_firmware", "do_not_disturb", "failed"] };
+          const own = { intent: [...INTENT_OUTCOMES, "do_not_disturb"], announce: ["done", "no_satellites", "do_not_disturb", "failed"], intercom: ["done", "no_satellites", "here", "busy", "needs_firmware", "do_not_disturb", "failed"], repeat: ["done", "nothing_said"] };
           if (!(scripted(mode) && scripted(value))) keepOutcomes(value === "nothing" ? [] : value === "respond" ? ["done"] : own[value] || ["done", "failed"]);
           mode = value;
-          delete target.script; delete target.scene; delete target.timer; delete target.music; delete target.intent; delete target.announce; delete target.intercom;
+          delete target.script; delete target.scene; delete target.timer; delete target.music; delete target.intent; delete target.announce; delete target.intercom; delete target.repeat;
           if (value === "announce") target.announce = "{{ slots.message }}";
           if (value === "intercom") target.intercom = "connect";
+          if (value === "repeat") target.repeat = "last";
           if (value === "intent") target.intent = { name: "HassTurnOn", slots: { domain: "light" } };
           if (value === "timer") target.timer = "start";
           if (value === "music") target.music = "play";
@@ -1034,7 +1035,7 @@ async function pageCommand(id, prefill, query) {
         const ops = { start: "Start a timer", cancel: "Cancel a timer", cancel_all: "Cancel every timer", pause: "Pause a timer", resume: "Resume a timer", add: "Add time", subtract: "Take time off", status: "Say how long is left", alarm: "Set an alarm", cancel_alarm: "Cancel an alarm", alarm_status: "Say the alarms", reminder: "Remind at a time", cancel_reminder: "Cancel a reminder", reminder_status: "Say the reminders" };
         control = field("Timer", h("select", { onchange: (e) => { target.timer = e.target.value; keepOutcomes([...Object.keys(timerOutcomes()), "failed"]); render(); } },
           ...Object.entries(ops).map(([op, label]) => h("option", { value: op, selected: target.timer === op }, label))),
-          "On the satellite's own timers (its voice_timer_list in Home Assistant). Which timer: slots.timer_name (a running timer's name, from the running_timers list), slots.timer (free text, matched loosely), slots.duration, or the only one. Alarms and reminders are on the Voice Incubator calendar in Home Assistant (English): slots.time says when, slots.reminder what (and, to cancel one, which); a reminder without a time goes on the to-do list among the entities.");
+          "On the satellite's own timers (its timer list in Home Assistant). Which timer: slots.timer_name (a running timer's name, from the running_timers list), slots.timer (free text, matched loosely), slots.duration, or the only one. Alarms and reminders are on the Voice Incubator calendar in Home Assistant (English): slots.time says when, slots.reminder what (and, to cancel one, which); a reminder without a time goes on the to-do list among the entities.");
       } else if (mode === "music") {
         const ops = { play: "Play what was asked for", add: "Add it to the queue", radio: "Play music like it (or like what's playing)", pause: "Pause", resume: "Resume", stop: "Stop", next: "Next track", previous: "Previous track", volume_up: "Volume up", volume_down: "Volume down", volume_set: "Set the volume", mute: "Mute", unmute: "Unmute", shuffle_on: "Shuffle on", shuffle_off: "Shuffle off", repeat_all: "Repeat all", repeat_one: "Repeat this track", repeat_off: "Repeat off", status: "Say what's playing", move: "Move it to the player named (area, floor or speaker)" };
         control = field("Music", h("select", { onchange: (e) => { target.music = e.target.value; keepOutcomes([...Object.keys(musicOutcomes()), "failed"]); render(); } },
@@ -1048,6 +1049,9 @@ async function pageCommand(id, prefill, query) {
       } else if (mode === "intercom") {
         control = h("p", { class: "muted small" }, "Connects this satellite and the one in the area named, once this call ends.",
           hint("What is said at each is heard at the other. Both stop answering wake words and blink their rings until the button on either is pressed, or after half an hour. Listen for an area (Keywords); both satellites need firmware that can."));
+      } else if (mode === "repeat") {
+        control = h("p", { class: "muted small" }, "Says again what this satellite said last.",
+          hint("An answer, an announcement or a timer: whatever it said last since the app started."));
       } else if (mode === "intent") {
         const intent = typeof target.intent === "string" ? { name: target.intent } : { ...(target.intent || {}) };
         const save = () => { target.intent = { name: intent.name, ...(intent.slots && Object.keys(intent.slots).length ? { slots: intent.slots } : {}), ...(intent.anywhere ? { anywhere: true } : {}), ...(intent.home ? { home: true } : {}) }; };
@@ -1179,15 +1183,16 @@ async function pageCommand(id, prefill, query) {
           doneEditor("Turned on the lights {{ place.said }}", null, false),
           h("div", { class: "grid2" }, ...rows));
       }
-      if (mode === "announce" || mode === "intercom") {
+      if (mode === "announce" || mode === "intercom" || mode === "repeat") {
         const said = outcomeInfo()[mode] || {};
-        const labels = { no_satellites: "No other satellite there", here: "Only this one there", busy: "That one is busy", needs_firmware: "Firmware can't", do_not_disturb: "Do not disturb there" };
+        const labels = { no_satellites: "No other satellite there", here: "Only this one there", busy: "That one is busy", needs_firmware: "Firmware can't", do_not_disturb: "Do not disturb there", nothing_said: "Nothing said yet" };
         for (const [key, example] of Object.entries(said)) {
           if (key !== "done") rows.push(field(labels[key] || key, box(key, example, false)));
         }
-        rows.push(field("If it fails", box("failed", info.failed, false)));
+        if (mode !== "repeat") rows.push(field("If it fails", box("failed", info.failed, false)));
+        const seen = { announce: "Templates also see result.text (what is announced) and result.satellites (where).", intercom: "Templates also see result.satellite (name, area_id).", repeat: "Templates also see result.said (what it said last)." };
         return h("div", {}, h("div", { class: "label-row" }, h("span", { class: "label" }, "Responses"),
-            hint(`Each outcome says its own sentence (shown) unless you give one here. ${mode === "announce" ? "Templates also see result.text (what is announced) and result.satellites (where)." : "Templates also see result.satellite (name, area_id)."} ${vars}`)),
+            hint(`Each outcome says its own sentence (shown) unless you give one here. ${seen[mode]} ${vars}`)),
           doneEditor(said.done, null, false),
           h("div", { class: "grid2" }, ...rows));
       }
@@ -1207,7 +1212,14 @@ async function pageCommand(id, prefill, query) {
       if (mode === "timer") {
         const said = timerOutcomes();
         const levels = (info.timer_levels || {})[target.timer];
-        const labels = { no_timers: "No timers running", not_found: "No such timer", ambiguous: "Several timers fit (asks which)", already: target.timer === "pause" ? "Already paused" : "Already running", missing_duration: "No length heard" };
+        const kind = /reminder/.test(target.timer) ? "reminder" : /alarm/.test(target.timer) ? "alarm" : "timer";
+        const labels = {
+          no_timers: "No timers running", no_alarms: "No alarms set", no_reminders: "No reminders set",
+          not_found: `No such ${kind}`, ambiguous: `Several ${kind}s fit (asks which)`,
+          already: { pause: "Already paused", alarm: "Already set for then" }[target.timer] || "Already running",
+          missing_duration: "No length heard", missing_time: "No time heard", missing_reminder: "Nothing to remind of",
+          listed: "Put on the to-do list",
+        };
         for (const [key, example] of Object.entries(said)) {
           if (key !== "done") rows.push(field(labels[key] || key, box(key, example, false)));
         }
@@ -5008,9 +5020,9 @@ function stepGlance(stage) {
     case "speech_failed":
       return { title: "Speaking", status: "bad", line: d.error || "failed" };
     case "timer_ringing":
-      return { title: "Timer ringing", status: "warn", line: (d.timers || []).map((t) => t.name || `${Math.round(t.created_duration)} s`).join(", ") };
+      return { title: "Timer ringing", status: "warn", line: (d.timers || []).map((t) => t.name || `${Math.round(t.created_duration)} s`).join(", ") || (d.by === "home_assistant" ? "asked by Home Assistant" : "") };
     case "timer_stopped":
-      return { title: "Timer stopped", status: "ok", line: d.by === "stop" ? "by “stop” or a call" : d.by === "button" ? "by the center button" : d.by === "timeout" ? "rang out" : d.by || "" };
+      return { title: "Timer stopped", status: "ok", line: d.by === "stop" ? "by “stop” or a call" : d.by === "button" ? "by the center button" : d.by === "home_assistant" ? "from Home Assistant" : d.by === "timeout" ? "rang out" : d.by || "" };
     case "error":
       return { title: "Error", status: "bad", line: d.error || "" };
     case "timeout":
@@ -5472,7 +5484,28 @@ function liveSection(s) {
 // command: the fallback, the conversation agent, responses.
 // Whole Home's settings (the Home page's Settings tab).
 function settingsPanels() {
-  return [homePanel(), speechPanel(), piperPanel(), endOfSpeechPanel(), fallbackPanel(), agentPanel(), responsesPanel()];
+  return [homePanel(), addressesPanel(), speechPanel(), piperPanel(), endOfSpeechPanel(), fallbackPanel(), agentPanel(), responsesPanel()];
+}
+
+// Satellites the app connects to at an address, as well as those mDNS finds
+// (addresses.py): where mDNS doesn't reach them, as across VLANs.
+function addressesPanel() {
+  const area = h("textarea", { rows: 3, "aria-label": "Satellites by address", placeholder: "kitchen-satellite.lan\n192.0.2.40\n[fd00::40]:6056" });
+  const show = (s) => { area.value = (s.satellite_addresses || []).map((e) => typeof e === "string" ? e : e.address).join("\n"); };
+  api("GET", "settings").then(show).catch(() => {});
+  const errors = h("div");
+  async function save() {
+    fill(errors);
+    try {
+      show(await api("PUT", "settings", { satellite_addresses: area.value }));
+      toast("Saved"); await refreshStatus();
+    } catch (err) { errors.append(errorBox(err)); }
+  }
+  return h("div", { class: "panel" },
+    heading("h2", "Satellites by address", "For satellites mDNS doesn't reach, as on another VLAN. One per line: a host name or an IP address, with :port when it isn't 6055 (an IPv6 address in [ ] then)."),
+    h("div", { class: "field" }, area),
+    errors,
+    h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "primary", onclick: save }, "Save")));
 }
 
 // The most a command says (areas.AT_MOST): none, or a cap.

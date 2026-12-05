@@ -150,6 +150,10 @@ INTERCOM_FIRMWARE = "The intercom needs newer firmware on both satellites."
 INTERCOM_HERE = "That's where you are."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "I haven't said anything yet."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Kitchen",
@@ -306,7 +310,7 @@ def missing(first: dict[str, Any], duration: bool = False, number_slot: str = "n
 
 
 # ------------------------------------------------------------------ timers
-# A timer is as voice_timer_list reports it: ``name`` (or None),
+# A timer is as its timer list reports it: ``name`` (or None),
 # ``created_duration`` and ``remaining`` in seconds. What is done is said by
 # level of verbosity: {"brief", "specific", "verbose"}.
 

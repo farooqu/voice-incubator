@@ -1,5 +1,5 @@
 # Timers, on the satellite that set them. They need the Voice Incubator integration
-# in Home Assistant, which gives each satellite a voice_timer_list; the app
+# in Home Assistant, which gives each satellite a timer list; the app
 # starts, matches and rings them.
 #
 # Keywords follow adapt-ctc's core timer intents (adapt_ctc/examples/intents/

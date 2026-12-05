@@ -80,6 +80,7 @@ sentences:
   - ["Brich den Timer ab.", cancel_timer, {}, "split verb"]
   - ["Wie lange läuft der Timer noch?", timer_status, {}, "a timer question"]
   - ["Vergiss es.", never_mind, {}, "an example sentence"]
+  - ["Wiederhole das.", repeat, {}, "what was said last, again"]
   # Covers to a position, brighter and dimmer, the white of the lights.
   - ["Stell die Jalousien auf fünfzig Prozent.", cover_position_here, {device_class: blind, percentage: 50}, "covers to a position"]
   - ["Fahr die Rollläden auf dreißig Prozent.", cover_position_here, {device_class: shutter, percentage: 30}, "covers to a position, fahren"]

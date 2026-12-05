@@ -26,6 +26,7 @@ from adapt_ctc.config import ConfigError
 from adapt_ctc.template import TemplateError, expand
 
 from . import __version__, areas, ha_names, languages, music, timers
+from . import addresses as satellite_addresses
 from .capabilities import CAPABILITIES
 from .capabilities import can as capabilities_can
 from .endpoint import LIMITS
@@ -237,8 +238,8 @@ def intent_examples() -> dict[str, str]:
 
 
 def satellite_examples() -> dict[str, dict[str, str]]:
-    """What announcing and the intercom say for each way they can turn out,
-    unless the command says its own: in the example room."""
+    """What announcing, the intercom and repeating say for each way they can
+    turn out, unless the command says its own: in the example room."""
     say = languages.speech()
     room = say.place([("area", say.EXAMPLE_NAMES["room"])])
     return {
@@ -252,6 +253,7 @@ def satellite_examples() -> dict[str, dict[str, str]]:
             "busy": say.intercom_busy(room), "needs_firmware": say.INTERCOM_FIRMWARE,
             "do_not_disturb": say.do_not_disturb(room),
         },
+        "repeat": {"done": "{{ result.said }}", "nothing_said": say.NOTHING_SAID},
     }
 
 
@@ -1767,6 +1769,24 @@ class Api:
             else:
                 settings.pop("wake_words", None)
             self.app.wake_words_changed()
+        if "satellite_addresses" in body:
+            # Satellites connected to at an address, not only found by mDNS:
+            # a list, or one per line.
+            listed = body["satellite_addresses"]
+            if listed is not None and not isinstance(listed, (str, list)):
+                raise ConfigError("satellite_addresses: a list, or one per line")
+            try:
+                wanted = satellite_addresses.parse_all(listed or [])
+            except ValueError as err:
+                raise ConfigError(f"satellite_addresses: {err}") from err
+            if wanted:
+                # Each keeps the MAC learnt for it (server: _follow_address).
+                settings["satellite_addresses"] = satellite_addresses.with_macs(
+                    wanted, settings.get("satellite_addresses"))
+            else:
+                settings.pop("satellite_addresses", None)
+            self.app.store.save_settings()
+            self.app.follow_addresses()
         self.app.store.save_settings()
         return web.json_response(settings)
 

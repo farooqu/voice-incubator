@@ -70,6 +70,7 @@ sentences:
   - ["Annuleer de timer.", cancel_timer, {}, "a timer"]
   - ["Hoe lang loopt de timer nog?", timer_status, {}, "a timer question"]
   - ["Laat maar.", never_mind, {}, "an example sentence"]
+  - ["Herhaal dat.", repeat, {}, "what was said last, again"]
   # Climate: the home's thermostat.
   - ["Zet de temperatuur op twintig graden.", set_temperature_here, {temperature: 20}, "the home's thermostat"]
   - ["Zet de verwarming hoger.", heat_up, {}, "a step up"]

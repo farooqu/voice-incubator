@@ -387,6 +387,11 @@ def plan(operation: str, slots: dict[str, Any], now: datetime, alarms: list[Even
         found = say.when(text, now, alarm=True)
         if found is None:
             return Plan(say.ALARM_WHEN, "missing_time")
+        # One that rings then already -- the same, or a repeating one on its
+        # next time -- isn't set twice (#54).
+        same = next((e for e in alarms if e.start == found.start and found.rrule in (None, e.rrule)), None)
+        if same is not None:
+            return Plan(say.alarm_already(same.start, same.rrule, now), "already")
         levels = say.alarm_set(found.start, found.rrule, now)
         return _done(levels, create={"kind": "alarm", "summary": say.ALARM_TITLE, "start": found.start,
                                      "rrule": found.rrule})
@@ -500,7 +505,7 @@ def _said(events: list[Event]) -> list[dict[str, Any]]:
 
 
 OUTCOMES = {
-    "alarm": ("done", "missing_time"),
+    "alarm": ("done", "missing_time", "already"),
     "reminder": ("done", "listed", "missing_time", "missing_reminder"),
     "cancel_alarm": ("done", "no_alarms", "not_found", "ambiguous"),
     "cancel_reminder": ("done", "no_reminders", "not_found", "ambiguous"),
@@ -521,8 +526,10 @@ def _examples() -> list[tuple[dict[str, Any], list[Event], list[Event]]]:
                     rrule="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")
     call = Event("3", now.replace(hour=17, minute=0), said["call"], "reminder")
     bins = Event("4", now.replace(hour=19, minute=0) + timedelta(days=6), said["bins"], "reminder")
+    half_seven = Event("5", now.replace(hour=7, minute=30) + timedelta(days=1), say.ALARM_TITLE, "alarm")
     return [
         ({"time": said["alarm_time"], "reminder": said["reminder_timed"]}, [seven], [call]),
+        ({"time": said["alarm_time"]}, [half_seven], []),
         ({"reminder": said["reminder"]}, [], [call, bins]),
         ({"reminder": said["reminder_other"]}, [], [call, bins]),
         ({"time": "", "reminder": said["reminder_day"]}, [seven, weekday], [call]),

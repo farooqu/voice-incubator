@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import copy
 import difflib
+import json
 import logging
 import re
 import threading
@@ -66,7 +67,7 @@ from . import alarms, compound, context, kaldi_mode, languages, skills, triggers
 from .commands import (
     DYNAMIC_LISTS, NAME_SLOTS, Behavior, Command, base_config, command_of, match_slots, never_mind, says,
 )
-from .fallback import kin, label_of
+from .fallback import EMBED_ACCEPT, kin, label_of
 from .store import Compiled, Device, phrase_key
 from .voices import TypedText, VoiceChoice
 
@@ -147,7 +148,7 @@ class Satellite:
     device_id: str | None = None
     """Its device in Home Assistant (the Voice Incubator integration's)."""
     timer_list: str | None = None
-    """Its voice_timer_list entity."""
+    """Its timer list entity."""
     media_player: str | None = None
     """Its Music Assistant player (its Sendspin client's)."""
     voice: VoiceChoice = field(default_factory=VoiceChoice)
@@ -909,11 +910,13 @@ class Engine:
         log_probs = evidence[cut:]
         placed = time.perf_counter() - started
         lead = min(cut, round(SENTENCE_LEAD_IN / frame_seconds))
-        heard, sentence = self.hear_sentence(evidence[cut - lead :], lead, log_probs, satellite)
+        command_audio = audio[int(split.cut * SAMPLE_RATE) :]
+        heard, sentence = self.hear_sentence(
+            evidence[cut - lead :], lead, log_probs, satellite, transcriber, command_audio
+        )
         if heard is not None:
             heard.timings = {"acoustic+placement": placed, **heard.timings}
             return heard, split
-        command_audio = audio[int(split.cut * SAMPLE_RATE) :]
         if transcriber is None and self.transcriber is not None:
             # The TDT head from before the cut, on the CTC evidence's encoder run.
             transcriber = CallTdt(
@@ -941,7 +944,9 @@ class Engine:
             kaldi_stream.cancel()
         log_probs, frame_seconds = evidence if evidence is not None else self.model.log_probs(audio)
         acoustic = time.perf_counter() - started
-        heard, sentence = self.hear_sentence(log_probs, 0, log_probs, satellite) if sentences else (None, None)
+        heard, sentence = (
+            self.hear_sentence(log_probs, 0, log_probs, satellite, transcriber, audio) if sentences else (None, None)
+        )
         if heard is not None:
             heard.timings = {"acoustic": acoustic, **heard.timings}
             return heard
@@ -952,13 +957,29 @@ class Engine:
 
     def hear_sentence(
         self, evidence: np.ndarray, free: int, command: np.ndarray, satellite: Satellite,
+        transcriber: Any = None, command_audio: np.ndarray | None = None,
     ) -> tuple[Decision | None, dict[str, Any] | None]:
         """The audio as one of the home's sentences (``settings.grammar``),
         matched as typed when it costs no more than ``grammar_max_cost``: the
         decision, when it is a command or one refused as said -- else None,
         for the passes after it. And what it was heard as, for the record.
         ``evidence``: the CTC head's on the audio, the first ``free`` frames
-        the end of the wake word; ``command``: on the command alone."""
+        the end of the wake word; ``command``: on the command alone.
+
+        With an STT entity streamed ("Always run": ``transcriber``, on
+        ``command_audio``), not when
+        its transcript, matched as typed, comes to another command, or other
+        slots (refused or not): the passes after it decide then, reading that
+        transcript. The CTC head can hear a name as words that make another
+        command's sentence -- "turn off Home Assistant light" as "turn off
+        all the systemistant light": Turn off the lights at 5 nats, the
+        name's sentence at 9 -- where Home Assistant Cloud heard it right. A
+        transcript that is no command has no say: Cloud mishears short
+        questions too ("Time is it?", "Today."), which the sentence had
+        right. It waits for the entity's answer, a median 0.27 s after the
+        end on production's calls. One asked "When needed" isn't asked for
+        this: that would be a whole request on every call. The TDT head
+        standing in for a failed entity has no say either."""
         with self._lock:
             recognizer = self.recognizer
         if recognizer is None or recognizer.grammar is None:
@@ -978,6 +999,17 @@ class Engine:
         decision = self.recognize_text(heard.text, satellite)
         if decision.command is None and decision.refused is None:
             return None, {**sentence, "seconds": time.perf_counter() - started}
+        timings: dict[str, float] = {}
+        if _timing(transcriber) == "stt" and getattr(transcriber, "streamed", False):
+            asked = time.perf_counter()
+            said = transcriber.transcribe(np.zeros(0, dtype=np.float32) if command_audio is None else command_audio)
+            _took(timings, "stt", asked)
+            if _timing(transcriber) == "stt" and said.strip():  # not the TDT head standing in
+                other = self.recognize_text(said, satellite)
+                if other.command is not None or other.refused is not None:  # no command: no say
+                    sentence["stt_agrees"] = _outcome(other) == _outcome(decision)
+                if sentence.get("stt_agrees") is False:
+                    return None, {**sentence, "seconds": time.perf_counter() - started}
         sentence["taken"] = True
         sentence["timed"] = self._timed(decision, heard, free)
         decision.sentence = sentence
@@ -986,7 +1018,7 @@ class Engine:
             decision.matched_by = "sentence"
         # What the CTC head heard on its own, beside the sentence it was heard as.
         decision.recognition["transcript"] = greedy
-        decision.timings = {"sentence": searched, **decision.timings}
+        decision.timings = {"sentence": searched, **timings, **decision.timings}
         return decision, sentence
 
     def recognize_answer(
@@ -1148,7 +1180,7 @@ class Engine:
                 decision.hint = {"source": None, "text": say.NO_COMMANDS}
             decision.message = decision.hint["text"]
             hinted = compiled.commands.get(str(decision.hint.get("command") or ""))
-            if hinted is not None and never_mind(hinted):
+            if hinted is not None and never_mind(hinted) and _sure_never_mind(decision.hint):
                 # "It looks like you're trying to never mind": then never mind.
                 self._never_mind(decision, compiled, satellite, {"why": "closest", "hint": decision.hint})
             elif not typed and not any(_has_words(t) for t in (recognition.transcript, recognition.tdt_transcript)):
@@ -1923,6 +1955,16 @@ def _coverage(recognition: Recognition, recognizer: Recognizer, intent_name: str
     return covered / len(words)
 
 
+def _sure_never_mind(hint: dict[str, Any]) -> bool:
+    """Whether a hint naming Never mind is sure enough to never mind: a hint
+    by meaning only as close as meaning must be to run a command
+    (fallback.EMBED_ACCEPT), not a hint's looser bar -- "Display an" was
+    hinted as Never mind and nothing happened (#38)."""
+    if hint.get("source") != "meaning":
+        return True
+    return float(hint.get("similarity") or 0.0) >= EMBED_ACCEPT
+
+
 def recognizer_has_meaning(engine: Engine) -> bool:
     return engine.embedder is not None and engine.recognizer is not None
 
@@ -2055,6 +2097,13 @@ def agreement(a: str, b: str) -> float:
     spaces, case and punctuation aside."""
     letters = [re.sub(r"[\W\d_]", "", text.lower()) for text in (a, b)]
     return difflib.SequenceMatcher(None, *letters).ratio() if all(letters) else 0.0
+
+
+def _outcome(decision: Decision) -> tuple[str | None, bool, str]:
+    """What a decision comes to, to compare two: its command, refused or
+    not, and its slots."""
+    command = decision.command.id if decision.command is not None else None
+    return command, decision.refused is not None, json.dumps(decision.slots, sort_keys=True, default=str)
 
 
 def sentence_time(sentence: dict[str, Any] | None) -> dict[str, float]:

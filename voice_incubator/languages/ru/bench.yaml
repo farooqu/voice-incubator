@@ -71,6 +71,7 @@ sentences:
   - ["Отмени таймер.", cancel_timer, {}, "a timer"]
   - ["Сколько времени осталось на таймере?", timer_status, {}, "a timer question"]
   - ["Неважно.", never_mind, {}, "an example sentence"]
+  - ["Повтори ещё раз.", repeat, {}, "what was said last, again"]
   # Climate: the home's thermostat (Settings), and asking it.
   - ["Поставь термостат на двадцать два градуса.", set_temperature_here, {temperature: 22}, "the thermostat, a number"]
   - ["Какая температура дома?", thermostat, {}, "asking the thermostat"]

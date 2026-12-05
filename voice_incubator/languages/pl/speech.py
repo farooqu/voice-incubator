@@ -145,6 +145,10 @@ INTERCOM_FIRMWARE = "Interkom wymaga nowszego firmware'u na obu satelitach."
 INTERCOM_HERE = "Przecież tu jesteś."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "Nie mam jeszcze czego powtórzyć."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Kuchnia",

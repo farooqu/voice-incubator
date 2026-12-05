@@ -201,8 +201,6 @@ def test_store_validates_with_adapt_ctc():
         compile_store(
             {"commands": {"a": {**LIGHTS, "names": {"entity": {"count": 1, "ids": ["light.nope"]}}}}}
         )
-    with pytest.raises(ConfigError, match="unknown top-level"):
-        compile_store({"commandz": {}})
 
 
 def saved(tmp_path, data):
@@ -349,8 +347,25 @@ def test_choosing_commands_for_the_fallback(tmp_path):
 def test_command_groups_are_gone():
     with pytest.raises(ConfigError, match="groups: no longer used: a command is the whole home.s"):
         compile_store({"commands": {"lights": {**LIGHTS, "groups": ["kids"]}}})
-    with pytest.raises(ConfigError, match="unknown top-level key"):
-        compile_store({"groups": {"kids": {"name": "Kids"}}, "commands": {"lights": LIGHTS}})
+
+
+def test_unknown_top_level_keys_are_kept_but_not_used(tmp_path, monkeypatch, caplog):
+    """A later version's key, after going back: warned about once, and kept
+    as it is when the commands are changed."""
+    from voice_incubator import store as store_module  # pylint: disable=import-outside-toplevel
+
+    monkeypatch.setattr(store_module, "_UNKNOWN_SAID", set())
+    data = {"later": {"kept": True}, "commands": {"lights": LIGHTS}}
+    with caplog.at_level("WARNING"):
+        assert set(compile_store(data).commands) == {"lights"}
+        compile_store(data)
+    assert [r.getMessage() for r in caplog.records].count(
+        "commands file: unknown top-level key(s) ['later'], kept but not used "
+        "(known: ['commands', 'ha_names', 'language', 'lists', 'names', 'settings', 'triggers', 'unknown', 'version'])"
+    ) == 1
+    store = saved(tmp_path, data)
+    store.delete_command("lights")
+    assert json.loads((tmp_path / "commands.json").read_text())["later"] == {"kept": True}
 
 
 def test_store_duplicates_a_command(tmp_path):
@@ -457,3 +472,14 @@ def test_combinations_are_intents_of_their_own():
 def test_combination_errors(spec, message):
     with pytest.raises(ConfigError, match=message):
         parse_command("c", {"description": "x", "require": [["do"]], "action": {"action": "light.turn_on"}, **spec})
+
+
+def test_repeat_says_the_last_thing_said_again():
+    command = parse_command("r", {"description": "say that again", "examples": ["say that again"], "repeat": "last"})
+    behavior = command.behavior
+    assert behavior.does == "repeat" and behavior.question and behavior.sequence() == []
+    assert behavior.outcomes() == ("done", "nothing_said")
+    with pytest.raises(ConfigError):
+        parse_command("r", {"description": "x", "examples": ["x"], "repeat": "first"})
+    with pytest.raises(ConfigError):
+        parse_command("r", {"description": "x", "examples": ["x"], "repeat": "last", "announce": "hi"})

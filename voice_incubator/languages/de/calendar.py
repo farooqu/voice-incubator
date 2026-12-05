@@ -454,6 +454,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
     return {"brief": "Wecker gestellt.", "specific": specific, "verbose": f"{specific[:-1]}, {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Es ist schon ein Wecker für {said_when(start, rrule, now)} gestellt."
+
+
 def reminder_set(what_said: str, start: datetime, rrule: str | None, now: datetime, relative: bool) -> dict[str, str]:
     at = _from_now(start, now) if relative else _at(start, rrule, now)
     later = at if relative else f"{at}, {_from_now(start, now)}"

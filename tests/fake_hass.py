@@ -2,7 +2,7 @@
 
 It answers what voice_incubator asks for -- auth, the registries, get_states,
 render_template, execute_script, fire_event, event subscriptions, the
-Voice Incubator integration's API (satellites, voice_timer_list timers), and Music
+Voice Incubator integration's API (satellites, their timer lists), and Music
 Assistant's (players, search, play_media, get_queue, transfer_queue) -- and records the
 scripts it was asked to run, the services called and the events fired. Timers run only when a test finishes them (``finish_timer``). Templates are
 rendered with jinja2 and stubs for ``now()``, ``states()`` and
@@ -128,8 +128,16 @@ class FakeHass:
         """Each satellite's area's do not disturb switch: on or off, by area id."""
         self.night: dict[str, bool] = {}
         """And its night mode switch (``turn_night`` tells those watching)."""
+        self.ringing: dict[str, bool] = {}
+        """Each satellite's Timer ringing switch, as the app last said
+        (``ring_switch`` turns it on or off in Home Assistant)."""
+        self._app_subscribers: list = []
+        """voice_incubator/satellites/subscribe's: socket, id."""
         self.timers: dict[str, dict[str, dict[str, Any]]] = {}
         """timer list entity -> timer id -> timer."""
+        self.timer_domain = "timer_list"
+        """The timer lists' domain: Home Assistant's own, or voice_timer_list,
+        an integration's from before Home Assistant had them."""
         self._timer_ids = itertools.count(1)
         self._timer_subscribers: dict[str, list] = {}
         self._clients: set = set()
@@ -491,6 +499,18 @@ class FakeHass:
                 await result(success=False, error="unknown command")
                 return
             await result({"satellites": [self._described(s) for s in self.satellites.values()]})
+        elif kind == "voice_incubator/satellites/subscribe":
+            if not self.integration:
+                await result(success=False, error="unknown command")
+                return
+            self._app_subscribers.append((socket, msg_id))
+            await result()
+        elif kind == "voice_incubator/satellites/ringing":
+            if not self.integration:
+                await result(success=False, error="unknown command")
+                return
+            self.ringing[message["satellite"]] = message["ringing"]
+            await result()
         elif kind == "voice_incubator/do_not_disturb":
             if not self.integration:
                 await result(success=False, error="unknown command")
@@ -509,12 +529,12 @@ class FakeHass:
                 self.set_disabled(device_id, bool(message["disabled_by"]))
             await result({})
             await self.registry_changed("device_registry_updated", {"action": "update", "device_id": device_id})
-        elif kind == "voice_timer_list/item/subscribe":
+        elif kind == f"{self.timer_domain}/item/subscribe":
             entity_id = message["entity_id"]
             self._timer_subscribers.setdefault(entity_id, []).append((socket, msg_id))
             await result()
             await self._push(entity_id, {"type": "timers", "timers": list(self.timers.get(entity_id, {}).values())})
-        elif kind == "voice_timer_list/item/list":
+        elif kind == f"{self.timer_domain}/item/list":
             await result({"timers": list(self.timers.get(message["entity_id"], {}).values())})
         elif kind == "stt/engine/list":
             await result({"providers": _for_language(self.stt_engines, message.get("language"))})
@@ -538,6 +558,20 @@ class FakeHass:
         else:
             await result(success=False, error=f"unknown command {kind}")
 
+
+    async def ring_switch(self, satellite: str, on: bool) -> None:
+        """The satellite's Timer ringing switch turned on or off in Home
+        Assistant: the app is asked to ring it or stop it (off, it is off at
+        once)."""
+        if not on:
+            self.ringing[satellite] = False
+        for socket, msg_id in list(self._app_subscribers):
+            try:
+                await socket.send(json.dumps(
+                    {"id": msg_id, "type": "event", "event": {"type": "ring", "satellite": satellite, "on": on}}
+                ))
+            except websockets.ConnectionClosed:
+                self._app_subscribers.remove((socket, msg_id))
 
     async def _push(self, entity_id: str, event: dict[str, Any]) -> None:
         for socket, msg_id in list(self._timer_subscribers.get(entity_id, [])):
@@ -696,7 +730,7 @@ class FakeHass:
     def _described(self, satellite: dict[str, Any]) -> dict[str, Any]:
         area = self.device_areas.get(satellite["device_id"])
         # The area's list, every satellite there sharing it; in no area, its own.
-        satellite["timer_list"] = f"voice_timer_list.{area or satellite['id']}_timers"
+        satellite["timer_list"] = f"{self.timer_domain}.{area or satellite['id']}_timers"
         self.timers.setdefault(satellite["timer_list"], {})
         return {
             **satellite,
@@ -760,7 +794,7 @@ class FakeHass:
         if message["domain"] == "todo" and message["service"] == "get_items":
             entity_id = message["target"]["entity_id"]
             return {entity_id: {"items": list(self.todo_items.get(entity_id, []))}}
-        if message["domain"] != "voice_timer_list":
+        if message["domain"] != self.timer_domain:
             return None
         entity_id = message["target"]["entity_id"]
         data = message.get("service_data") or {}
@@ -780,6 +814,10 @@ class FakeHass:
             }
             await self._push(entity_id, {"type": "change", "event_type": "created", "timer": timers[timer_id]})
             return {entity_id: {"timer_id": timer_id}}
+        if service == "remove_timer":
+            timer = timers.pop(data["timer_id"])
+            await self._push(entity_id, {"type": "change", "event_type": "removed", "timer": timer})
+            return None
         timer = timers[data["timer_id"]]
         status, event = {
             "cancel_timer": ("cancelled", "cancelled"),
@@ -873,7 +911,7 @@ class FakeHass:
         """What Home Assistant does when a timer's time is up."""
         await self._call_service(
             {
-                "domain": "voice_timer_list",
+                "domain": self.timer_domain,
                 "service": "finish_timer",
                 "target": {"entity_id": entity_id},
                 "service_data": {"timer_id": timer_id},

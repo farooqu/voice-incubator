@@ -40,6 +40,8 @@ from .triggers import compile_triggers, settings_of, with_lists
 _LOGGER = logging.getLogger(__name__)
 
 STORE_KEYS = {"language", "commands", "names", "lists", "unknown", "settings", "triggers", "version", "ha_names"}
+"""A commands file's top-level keys. Another is kept as it is, and not used:
+a later version's, after going back to this one."""
 VERSION = 3
 """What a commands file is: 3, a device has names in its area and in the
 whole house (``house``), and says whether it is part of its area
@@ -51,7 +53,13 @@ NAME_KINDS = ("entities", "areas", "floors")
 
 DEFAULT_COMMANDS = ("time/what_time", "time/what_date", "satellites/never_mind")
 """The library commands a new home starts with, following it: the time, the
-date, and never mind. Deleted, they stay deleted."""
+date, and never mind -- and so does each language the app is first run in
+afterwards (add_starters). Deleted, they stay deleted."""
+
+STARTERS_GIVEN = "starters_given"
+"""settings.json: the languages given DEFAULT_COMMANDS (add_starters), so
+what is deleted stays deleted. Not in the commands file, which 0.3.6 and
+before refuse with a key they don't know."""
 
 
 def new_store(language: str) -> dict[str, Any]:
@@ -70,10 +78,52 @@ def new_store(language: str) -> dict[str, Any]:
     (``red: {en: [red], de: [rot]}``). ``commands``: what is listened for, and
     what happens. ``unknown``: what is said when nothing understood a
     sentence."""
+    data = {"version": VERSION, "language": language, "names": {}, "lists": {}, "commands": {}}
+    add_starters(data, language, [])
+    return data
+
+
+def add_starters(data: dict[str, Any], code: str, given: list[str]) -> list[str]:
+    """DEFAULT_COMMANDS in ``code``, once: unless ``given`` (STARTERS_GIVEN)
+    has it already, they are added (but one it has in ``code`` already),
+    and ``code`` goes in ``given`` -- so what is deleted afterwards stays
+    deleted. Another language's command keeps its id: the new one is
+    ``what_time_de`` beside it. The commands added."""
     from .library import REFERENCE  # pylint: disable=import-outside-toplevel
 
-    commands = {ref.partition("/")[2]: {REFERENCE: ref} for ref in DEFAULT_COMMANDS}
-    return {"version": VERSION, "language": language, "names": {}, "lists": {}, "commands": commands}
+    if code in given:
+        return []
+    commands = data.get("commands") or {}
+    default = file_language(data)
+    here = {
+        str(spec.get(REFERENCE))
+        for spec in commands.values()
+        if isinstance(spec, dict) and command_language(spec, default) == code
+    }
+    added = []
+    for ref in DEFAULT_COMMANDS:
+        if ref in here:
+            continue
+        base = ref.partition("/")[2]
+        if base in commands and command_language(commands[base], default) != code:
+            base = f"{base}_{code}"
+        command_id, n = base, 2
+        while command_id in commands:
+            command_id, n = f"{base}_{n}", n + 1
+        commands[command_id] = {REFERENCE: ref, **({"language": code} if code != default else {})}
+        added.append(command_id)
+    data["commands"] = commands
+    given.append(code)
+    return added
+
+
+def started_before(data: dict[str, Any]) -> list[str]:
+    """A home from before STARTERS_GIVEN: the languages that had
+    DEFAULT_COMMANDS -- the commands file's own, and every one a command is
+    in -- since what was deleted there can't be told from what never was."""
+    default = file_language(data)
+    every = (command_language(spec, default) for spec in (data.get("commands") or {}).values())
+    return list(dict.fromkeys([default, *every]))
 
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -442,6 +492,10 @@ def command_language(spec: Any, default: str) -> str:
     return str(own or default)
 
 
+_UNKNOWN_SAID: set[str] = set()
+"""The commands file's unknown top-level keys warned about already: once each."""
+
+
 def compile_store(
     data: dict[str, Any], triggers: Iterable[Any] = (), *, edited_commands: Iterable[str] = (),
 ) -> Compiled:
@@ -450,9 +504,10 @@ def compile_store(
     is wrong -- but for the triggers: without them, then."""
     if not isinstance(data, dict):
         raise ConfigError("commands file: expected a mapping")
-    unknown = set(data) - STORE_KEYS
+    unknown = set(data) - STORE_KEYS - _UNKNOWN_SAID
     if unknown:
-        raise ConfigError(f"unknown top-level key(s) {sorted(unknown)} (use {sorted(STORE_KEYS)})")
+        _UNKNOWN_SAID.update(unknown)
+        _LOGGER.warning("commands file: unknown top-level key(s) %s, kept but not used (known: %s)", sorted(unknown), sorted(STORE_KEYS))
     language = file_language(data)
     if not LANGUAGE_CODE.fullmatch(language):
         raise ConfigError(f"language: a language code, like en or de (not {language!r})")
@@ -597,7 +652,8 @@ class Store:
         ``commands``, ``unknown``. Read from disk once."""
         if self._document is None:
             data = _read(self.commands_path)
-            if data is None:
+            new = data is None
+            if new:
                 data = new_store(languages.current().code)
                 _write_atomic(self.commands_path, _dumps(data))
             if not isinstance(data, dict):
@@ -607,8 +663,31 @@ class Store:
                 data = self._follow_library(data)
             if version < 3:
                 data = self._migrate_names(data)
+            self._give_starters(data, new)
             self._document = data
         return plain(self._document)
+
+    def _give_starters(self, data: dict[str, Any], new: bool) -> None:
+        """DEFAULT_COMMANDS in the app's language, the first time it runs in
+        it (add_starters); which languages had them is STARTERS_GIVEN in
+        settings.json -- read from it here, as this can come before
+        load_extras."""
+        saved = _read(self.settings_path) or {}
+        here = languages.current().code
+        before = saved.get(STARTERS_GIVEN)
+        if new:
+            given = [here]  # new_store gave them
+        elif isinstance(before, list):
+            given = [str(code) for code in before]
+        else:
+            given = started_before(data)
+        added = add_starters(data, here, given)
+        if added:
+            _write_atomic(self.commands_path, _dumps(data))
+            _LOGGER.info("The commands every home starts with, in %s: %s", languages.current().name, ", ".join(added))
+        if given != before:
+            saved[STARTERS_GIVEN] = self.settings[STARTERS_GIVEN] = given
+            _write_atomic(self.settings_path, _dumps(saved))
 
     def _follow_library(self, data: dict[str, Any]) -> dict[str, Any]:
         """Commands added from the library before they followed it, made to

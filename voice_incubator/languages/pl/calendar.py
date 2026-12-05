@@ -566,6 +566,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
     return {"brief": "Ustawiono budzik.", "specific": specific, "verbose": f"{specific} Zadzwoni za {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Budzik {_for(start, rrule, now)} jest już ustawiony."
+
+
 def reminder_set(what_said: str, start: datetime, rrule: str | None, now: datetime, relative: bool) -> dict[str, str]:
     at = f"za {_from_now(start, now)}" if relative else said_when(start, rrule, now)
     specific = f"Przypomnę ci {at}{_then(what_said)}{what_said}." if what_said else f"Przypomnę ci {at}."

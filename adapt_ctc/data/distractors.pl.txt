@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# Polish: distractors.en.txt's, said as Polish speakers say them.
+włącz światło
+wyłącz światło w przedpokoju
+włącz lampę na tarasie
+przyciemnij światło
+rozjaśnij światło
+ustaw światło na ciepłą biel
+zmień kolor światła na fioletowy
+czy światło na dole jest wyłączone
+włącz wentylator
+ustaw wentylator na średnią prędkość
+włącz ogrzewanie
+ustaw temperaturę na 21 stopni
+jaka jest temperatura w domu
+zrób chłodniej
+wyłącz klimatyzację
+czy wilgotność jest wysoka
+otwórz rolety
+zasłoń zasłony w salonie
+otwórz garaż
+zamknij tylne drzwi na klucz
+otwórz zamek w drzwiach wejściowych
+czy okno jest otwarte
+czy tylne drzwi są zamknięte na klucz
+uzbrój alarm
+rozbrój alarm
+pokaż mi kamerę przy drzwiach wejściowych
+kto jest przy drzwiach
+włącz odkurzacz
+czy zmywarka skończyła
+włącz ekspres do kawy
+nagrzej piekarnik do 180 stopni
+wyłącz telewizor
+włącz telewizor w sypialni
+puść jakąś muzykę
+puść jazz w kuchni
+następna piosenka
+wróć do poprzedniego utworu
+zatrzymaj muzykę na chwilę
+wznów odtwarzanie
+wyłącz muzykę
+ciszej
+ustaw głośność na 30 procent
+wycisz telewizor
+włącz dźwięk w głośniku
+co to za piosenka
+puść wiadomości
+puść moją playlistę
+odtwarzaj moją muzykę losowo
+ustaw minutnik na pięć minut
+nastaw minutnik na pół godziny
+anuluj minutnik
+ile czasu zostało
+zatrzymaj minutnik
+ustaw budzik na 6 rano
+wyłącz mój budzik
+drzemka
+która godzina
+jaka jest dzisiaj data
+jaki dzień jest jutro
+jaka jest pogoda
+czy jutro będzie słonecznie
+jak mocno wieje na dworze
+jaka jest prognoza pogody
+przypomnij mi żeby kupić mleko
+jakie mam przypomnienia na jutro
+dodaj wydarzenie do kalendarza
+co mam dzisiaj w kalendarzu
+kiedy jest moje następne spotkanie
+dodaj jajka do listy zakupów
+co jest na liście zadań
+usuń mleko z listy zakupów
+zadzwoń do mamy
+wyślij wiadomość do janka
+przeczytaj moje wiadomości
+jakie są dzisiaj wiadomości
+opowiedz mi dowcip
+jak się masz
+dziękuję
+nieważne
+stop
+anuluj
+pomoc
+co potrafisz
+dzień dobry
+jestem w domu
+idę spać
+jaka jest stolica francji
+jak wysoki jest mount everest
+kto jest prezydentem
+jak daleko jest księżyc
+ile to jest 7 razy 8
+przelicz 10 mil na kilometry
+jak powiedzieć cześć po hiszpańsku
+co znaczy serendypność
+ile lat ma wszechświat
+ilu mieszkańców ma kanada
+znajdź mój telefon
+gdzie jest mój samochód
+ile baterii zostało w moim telefonie
+czy ktoś jest w domu
+włącz tryb nocny
+włącz film
+uruchom scenę dobranoc
+włącz tryb nieobecności

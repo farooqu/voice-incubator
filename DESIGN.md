@@ -120,6 +120,33 @@ to take. `--host` pins it to one device instead, for a different subnet or to
 test one satellite while others are on the network; that one is served even
 when disabled.
 
+**Satellites by address** (settings `satellite_addresses`, the Settings
+page; `addresses.py`) are for satellites mDNS doesn't reach -- another VLAN,
+a network that keeps mDNS out: a host name or an IP address each, with a port
+when it isn't 6055. Which satellite an address is, is kept in its entry of the
+list (`{"address": ..., "mac": ...}`; a plain string, as an entry was before,
+is an address without one). Every address is followed to its satellite
+(`_follow_address`) at start and when the list is saved, and again when a
+dial to its satellite fails (`_follow_mac`, from `_run_session`'s retry):
+it is resolved, and unless its satellite is served at that IP already (found
+by mDNS, or remembered), connected elsewhere or disabled in Home Assistant,
+one the app has at that IP and port is that satellite (a satellite takes one
+client, so it isn't asked), else the address is asked and whatever answers is
+its satellite (its HELLO's MAC, kept in the entry). It is served at the IP
+that answered as a remembered one (#21), the address mDNS would report, so
+mDNS finding it there changes nothing and a session dialling a stale address
+(a lease that moved) is replaced; its HELLO writes `satellites.json` as for
+any satellite, and its last address stays there as any other's does.
+Unreachable, or not resolving yet, it is asked again with the usual backoff
+while listed; pinned to `--host`, the list is not used. Asked, a satellite
+is let go of before its session dials: the VPE takes one client and sees
+one gone only on its next loop. Another satellite at an address: an IP's
+entry is that one's now, and an entry that had it is followed again (a lease
+swap); a name keeps its satellite against one the app has elsewhere (DNS not
+updated yet), asked again until it points to its own. Another satellite
+answering a session at its address (`WrongSatellite`) follows its listed
+address too.
+
 One set of models serves all of them. That is the point: the models are the
 expensive part (~450 MB resident), so a second satellite costs a socket and a
 buffer rather than another copy. Recognition is serialized by a shared lock --
@@ -1360,6 +1387,24 @@ for this app:
     recognizer in 0.83 s (0.34 s on x86).
     sherpa-onnx's FST decoder, tried first, needed its own encoder run and
     136 MB for the same graph.
+  - **An STT entity can overrule it** (`Engine.hear_sentence`): with one
+    streamed ("Always run"), a sentence isn't taken when the entity's transcript, matched as typed,
+    is another command or has other slots (refused or not); the passes
+    after it decide, reading that transcript. The CTC head can hear a name
+    as words that make another command's sentence: on production, "turn
+    off Home Assistant light" was heard as "turn off all the systemistant
+    light", and Turn off the lights (5 nats; the name's sentence 9) turned
+    off the office, where Home Assistant Cloud heard it right. A transcript
+    that is no command has no say -- Cloud mishears short questions too
+    ("Time is it?", "Today."), which the sentence had right -- and neither
+    has the TDT head standing in for a failed entity. On production's 79
+    saved calls with a Cloud transcript, three changed, all to the device
+    Cloud heard (both of those, and "turn on overhead light" taken as "turn
+    on a red light"); its command on 48 -> 51 of the 53 where it heard one.
+    The cost is waiting for the entity, a median 0.27 s after the end (90th
+    percentile 0.45 s), about when the sentence is had. One asked "When
+    needed" isn't asked for this: that would be a whole request on every
+    call.
 - **Kaldi mode** (`settings.json` `recognizer: kaldi`, the Settings page;
   `voice_incubator/kaldi_mode.py`): Kaldi hears commands instead of Parakeet, as
   Speech-to-Phrase did, with its English model (en_US-rhasspy, the wake
@@ -2504,7 +2549,8 @@ wake words the score overturns (chosen on four speakers, mike-old held out).
 That leaves out 25 of 62: "now" (81% of wake words), "never", "number", "new",
 "name", "next", "need", "about", "nobody", "noor", "noah", "noel", "nice",
 "night", "nora", "nothing", "boo", "near", "noble", "nia", "maybe", "nadine",
-"neil", "nathan", "nabby". The 37 kept are `wake_words.RATIO_RIVALS`, and an
+"neil", "nathan", "nabby". The 37 kept are `wake_words.RATIO_RIVALS` (36
+since "nahbu" became a pronunciation of "nabu" in `wake.yaml`, #37), and an
 overturn stands only if none of them beats the wake phrase by more than
 `RIVAL_MARGIN` (0.3) per frame:
 

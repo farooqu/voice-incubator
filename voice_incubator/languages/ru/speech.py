@@ -145,6 +145,10 @@ INTERCOM_FIRMWARE = "Для интеркома нужна более новая 
 INTERCOM_HERE = "Вы уже там."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "Мне пока нечего повторить."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Кухня",

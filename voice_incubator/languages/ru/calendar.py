@@ -526,6 +526,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
             "verbose": f"{specific[:-1]}, через {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Будильник на {said_when(start, rrule, now)} уже поставлен."
+
+
 def _plainly(what_said: str) -> bool:
     """Whether what to be reminded of is said straight after "напомню": what
     to do ("позвонить маме") or what about ("про стоматолога")."""

@@ -50,7 +50,7 @@ variables, which the sequence and the response template can both use:
 ==============  ============================================================
 
 A timer command (``timer: cancel`` ...) is carried out by the app on the
-satellite's voice_timer_list (voice_incubator/timers.py), and says what it did unless
+satellite's timer list (voice_incubator/timers.py), and says what it did unless
 the command has a response of its own. An announcement (``announce``) is said
 on the other satellites -- those in the areas or floor said, else every one --
 and the intercom (``intercom: connect``) joins this satellite and the one in
@@ -114,6 +114,7 @@ from . import people as people_ops
 from .commands import QUIET, SPOKEN, Behavior, Command, closest_text
 from .engine import Decision, Satellite
 from .hass import HassError, HomeAssistant
+from .integration import list_domain
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -517,6 +518,8 @@ async def run(
         return await _run_announce(hass, behavior, values, satellite, outcome, satellites, quiet, names)
     if behavior.intercom:
         return await _run_intercom(hass, behavior, values, satellite, outcome, satellites, names, quiet)
+    if behavior.repeat:
+        return await _run_repeat(hass, behavior, values, satellite, outcome, satellites)
     kept = [a for a in values["place"]["areas"] if a in quiet]
     if kept:
         return await _say(hass, behavior, values, outcome, "do_not_disturb", _do_not_disturb(kept, satellite, catalog, names))
@@ -1109,9 +1112,10 @@ async def _run_timer(
     plan = timers.plan(behavior.timer, values["slots"], running, every=bool(outcome.picked))
     _which(plan, outcome)
     target = {"entity_id": satellite.timer_list}
+    domain = list_domain(satellite.timer_list)
     calls = ([(plan.service, plan.data)] if plan.service else []) + plan.calls
     outcome.sequence = [
-        {"action": f"voice_timer_list.{service}", "target": target, "data": data}
+        {"action": f"{domain}.{service}", "target": target, "data": data}
         for service, data in calls
     ]
     outcome.timer = plan.to_json()
@@ -1124,7 +1128,7 @@ async def _run_timer(
         try:
             for service, data in calls:
                 response = await hass.call_service(
-                    "voice_timer_list",
+                    domain,
                     service,
                     data,
                     target,
@@ -1259,6 +1263,18 @@ async def _run_intercom(
     catalog = getattr(hass, "catalog", None)
     to = say.place(_where(slots, satellite, catalog, names)[1], to=True)
     return await _say(hass, behavior, values, outcome, "done", say.connecting(to), found)
+
+
+async def _run_repeat(
+    hass: HomeAssistant, behavior: Behavior, values: dict[str, Any], satellite: Satellite, outcome: Outcome, satellites: Any,
+) -> Outcome:
+    """What this satellite said last -- an answer, an announcement, a timer
+    -- said again (the app's ``last_said``)."""
+    said = satellites.last_said(satellite.key) if satellites is not None else None
+    if not said:
+        return await _say(hass, behavior, values, outcome, "nothing_said", languages.speech().NOTHING_SAID)
+    outcome.sequence = [{"repeat": "last"}]
+    return await _say(hass, behavior, values, outcome, "done", said, {"said": said})
 
 
 def _calendar_ready(calendar: alarms.AlarmCalendar | None) -> bool:

@@ -147,17 +147,44 @@ wake_words:
 
     # Pronunciations for words the model's lexicon does not have. Every word
     # used below that is missing from lexicon.db must appear here.
+    #
+    # "nabu" is said three ways, and all three are the wake word: "NAB-oo",
+    # "NAH-boo" and "nuh-BOO". "NAH-boo" used to be the confusable "nahbu",
+    # which made it a rival of the wake word rather than a form of it: it is
+    # how German speakers say Nabu (#37), and an accent the en_US model hears
+    # that way lost to it. On the Wake Word Collective (real recordings, each
+    # cut where micro_wake_word fires, decoded by app-voice-support's copy of
+    # this verifier), with these three pronunciations and "nahbu" and "nabby"
+    # gone from the confusables:
+    #
+    #                 German  Swiss   British  American  Aus/NZ
+    #   before        53.9%   40.5%    65.5%    73.0%    64.7%
+    #   after         86.6%   88.3%    92.5%    93.1%    93.8%
+    #
+    # (German 1,500 clips, Swiss German 257, British 496, American 419,
+    # Australian and New Zealand 417; the English "before" also had "okay
+    # naboo" and "okay nabou" as confusables.) Setting nabu to "NAH-boo"
+    # alone, as #37 did, reached 84.3% and 88.7% for German and Swiss German.
+    #
+    # Against 1,200 synthetic hard negatives ("okay now", "okay natalie",
+    # "okay nebula", ...) that skip the first stage, 27 are accepted against
+    # 20 before ("okay nebula" 19 against 14). On 19.6 h of speech, music and
+    # noise at the Voice PE's channels (office-multicap), the detector fires
+    # on nothing at 0.4 and both are 0/h down to a cutoff of 0.1; at 0.05
+    # this accepts one window that was refused by 0.03 on theta_last. The
+    # seven recorded false wakes are still all refused.
     pronunciations:
-      nabu: n ˈæ b u
+      nabu:
+        - n ˈæ b u
+        - n ˈɑ b u
+        - n ə b ˈu
       dabu: d ˈæ b u
       labu: l ɑ b ˈu
       mabu: m ɑ b u
       naba: n ˈɑ b ə
-      nabby: n ˈæ b i
       nabo: n ˈɑ b oʊ
       nadu: n ə d ˌu
       nagu: n ɑ ɡ ˈu
-      nahbu: n ˈɑ b u
       nalu: n ˈæ l u
       namu: n ɑ m ˈu
       nanu: n ˈɑ n u
@@ -192,7 +219,15 @@ wake_words:
     # "nuh-BOO", which nobody says by accident, so there was no false wake
     # for them to stop. On the 1,019 aligned wake words of the corpus
     # (tests/alignments) neither was ever the rival, and without either no
-    # verdict changes.
+    # verdict changes. They are now a pronunciation of "nabu" (above): on
+    # the Wake Word Collective they were what British, Australian and New
+    # Zealand speakers lost to most.
+    #
+    # "okay nahbu" is a pronunciation of "nabu" now too. "okay nabby" was
+    # removed with it: a British "oo" is said further forward than an
+    # American one, and the en_US model hears it as the "ee" of "nabby". It
+    # cost British speakers 7.7% of their wake words, and it is not a word
+    # anyone says to a speaker.
     #
     # "okay now" is a different matter and stays: it fires at 0.59 on the same
     # test, which is the one rival in this list that genuinely reaches the
@@ -207,14 +242,12 @@ wake_words:
       - okay mabu
       - okay maybe
       - okay naba
-      - okay nabby
       - okay nabil
       - okay nabo
       - okay nadia
       - okay nadine
       - okay nadu
       - okay nagu
-      - okay nahbu
       - okay nalu
       - okay name
       - okay namu

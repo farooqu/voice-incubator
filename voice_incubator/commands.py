@@ -52,8 +52,9 @@ satellite's own timers: start, cancel, cancel_all, pause, resume, add, subtract,
 status; see voice_incubator/timers.py), ``music`` (playing or controlling Music
 Assistant's players: play, pause, next, volume_up ...; see voice_incubator/music.py),
 ``announce`` (a template, said on the other satellites -- every one, or those
-in the areas or floor said) or ``intercom: connect`` (the satellite in the area
-said, both ways, until the button on either is pressed), plus an optional
+in the areas or floor said), ``intercom: connect`` (the satellite in the area
+said, both ways, until the button on either is pressed) or ``repeat: last``
+(what the satellite said last, said again), plus an optional
 ``response`` template that is spoken. A command may also only
 respond, or do nothing at all -- "never mind" -- which by default says nothing,
 not even the acknowledgement sound.
@@ -202,7 +203,7 @@ LISTEN_KEYS = (
     "lists",
     "wildcard",
 )
-DO_KEYS = ("script", "scene", "action", "intent", "timer", "music", "announce", "intercom")
+DO_KEYS = ("script", "scene", "action", "intent", "timer", "music", "announce", "intercom", "repeat")
 ANNOUNCE_OUTCOMES = ("done", "no_satellites", "failed")
 """How an announcement can turn out: said (or to be, after a call there), or
 no other satellite where it was meant for."""
@@ -211,6 +212,10 @@ INTERCOM_OUTCOMES = ("done", "no_satellites", "here", "busy", "needs_firmware", 
 area said, or only this one; that one is in a call, ringing or connected;
 either's firmware can't."""
 INTERCOM_OPERATIONS = ("connect",)
+REPEAT_OUTCOMES = ("done", "nothing_said")
+"""How repeating can turn out: said again, or nothing said on the satellite
+since the app started."""
+REPEAT_OPERATIONS = ("last",)
 HEARD = "heard"
 """A command's ``scene`` or ``script`` when it is the one whose name was heard."""
 OUTCOME_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -393,6 +398,9 @@ class Behavior:
     intercom: str | None = None
     """``connect``: the app joins this satellite and the one in the area said."""
 
+    repeat: str | None = None
+    """``last``: the app says again what the satellite said last."""
+
     trigger: str | None = None
     """A Home Assistant sentence trigger's key (voice_incubator/triggers.py): what
     was said goes to Home Assistant's own agent, which runs its automation."""
@@ -462,9 +470,10 @@ class Behavior:
 
     @property
     def question(self) -> bool:
-        """Whether it only answers (a response, or a timer's or music's
-        status): it never just beeps."""
-        return self.does == "respond" or self.timer in ("status", "alarm_status", "reminder_status") or self.music == "status"
+        """Whether it only answers (a response, what was said repeated, or
+        a timer's or music's status): it never just beeps."""
+        return (self.does in ("respond", "repeat") or self.timer in ("status", "alarm_status", "reminder_status")
+                or self.music == "status")
 
     @property
     def default_verbosity(self) -> str:
@@ -510,6 +519,8 @@ class Behavior:
             return ANNOUNCE_OUTCOMES
         if self.intercom:
             return INTERCOM_OUTCOMES
+        if self.repeat:
+            return REPEAT_OUTCOMES
         if self.script or self.action:
             return None
         if self.intent:
@@ -536,6 +547,8 @@ class Behavior:
             return "announce"
         if self.intercom:
             return "intercom"
+        if self.repeat:
+            return "repeat"
         if self.trigger:
             return "trigger"
         # Only a response, or nothing at all: "never mind".
@@ -560,7 +573,7 @@ class Behavior:
         if self.scene:
             scene = "{{ slots.entity }}" if self.scene == HEARD else self.scene
             return [{"action": "scene.turn_on", "target": {"entity_id": scene}}]
-        if self.timer or self.music or self.intent or self.announce or self.intercom or self.trigger:
+        if self.timer or self.music or self.intent or self.announce or self.intercom or self.repeat or self.trigger:
             return []  # the app does these itself (voice_incubator/timers.py, music.py, actions.py, triggers.py)
         return copy.deepcopy(self.action or [])
 
@@ -943,6 +956,11 @@ def _behavior(spec: dict[str, Any], where: str) -> Behavior:
         intercom = str(intercom)
         if intercom not in INTERCOM_OPERATIONS:
             raise ConfigError(f"{where}.intercom: one of {', '.join(INTERCOM_OPERATIONS)}")
+    repeat = spec.get("repeat")
+    if repeat is not None:
+        repeat = str(repeat)
+        if repeat not in REPEAT_OPERATIONS:
+            raise ConfigError(f"{where}.repeat: one of {', '.join(REPEAT_OPERATIONS)}")
     response = _response(spec.get("response"), f"{where}.response")
     verbosity = _verbosity(spec.get("verbosity"), f"{where}.verbosity")
     intent = _intent(spec["intent"], f"{where}.intent") if spec.get("intent") else None
@@ -974,6 +992,7 @@ def _behavior(spec: dict[str, Any], where: str) -> Behavior:
         music=music,
         announce=announce,
         intercom=intercom,
+        repeat=repeat,
         response=response or None,
         verbosity=verbosity,
         mine=mine,
@@ -1308,18 +1327,25 @@ def adapt_config(store: dict[str, Any], commands: dict[str, Command]) -> dict[st
     if names:
         config["names"] = {k: v for k, v in copy.deepcopy(names).items() if v}
     config["intents"] = copy.deepcopy(intents)
-    if config.get("compounds"):
-        # The language's compound words ("licht" of "Küchenlicht") that are
-        # keywords here: a home without light commands has no "licht".
-        keywords = {
-            part.strip().lower()
-            for intent in intents.values()
-            for group in [*intent.get("require", []), *intent.get("optional", [])]
-            for phrase in (group if isinstance(group, list) else [group])
-            for part in phrase_parts(str(phrase))
-        }
-        config["compounds"] = [word for word in config["compounds"] if word in keywords]
+    keyword_compounds(config)
     return config
+
+
+def keyword_compounds(config: dict[str, Any]) -> None:
+    """The language's compound words ("licht" of "Küchenlicht") kept only
+    where they are keywords of the config's intents, as adapt-ctc requires:
+    a home without light commands has no "licht", and intents with only
+    examples have none."""
+    if not config.get("compounds"):
+        return
+    keywords = {
+        part.strip().lower()
+        for intent in (config.get("intents") or {}).values()
+        for group in [*intent.get("require", []), *intent.get("optional", [])]
+        for phrase in (group if isinstance(group, list) else [group])
+        for part in phrase_parts(str(phrase))
+    }
+    config["compounds"] = [word for word in config["compounds"] if word in keywords]
 
 
 def match_slots(command: Command, recognized: dict[str, Any]) -> dict[str, Any]:

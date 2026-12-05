@@ -1,5 +1,5 @@
 """Timer commands: start, cancel, pause, resume, add or take off time, and
-"how long is left", on the satellite's own voice_timer_list.
+"how long is left", on the satellite's own timer list.
 
 A command says which operation (``timer: cancel``); which timer comes from the
 slots and from the timers that are running on that satellite:
@@ -64,7 +64,7 @@ APPLIES_TO = {
 # How each operation can turn out (Plan.outcome), in the order they are offered.
 OUTCOMES = {
     "start": ("done", "missing_duration"),
-    "alarm": ("done", "missing_time"),
+    "alarm": ("done", "missing_time", "already"),  # "already": on the calendar only
     "cancel": ("done", "no_timers", "not_found", "ambiguous"),
     "cancel_all": ("done", "no_timers"),
     "pause": ("done", "no_timers", "not_found", "ambiguous", "already"),
@@ -280,6 +280,8 @@ def outcome_examples() -> dict[str, dict[str, str]]:
         for slots, running in _scenarios():
             result = plan(operation, slots, running)
             said.setdefault(result.outcome, result.speech)
+        if operation == "alarm":
+            said.setdefault("already", "")  # an alarm as a timer is never set already
         out[operation] = {outcome: said[outcome] for outcome in outcomes}
     return out
 

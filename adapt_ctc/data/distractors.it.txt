@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# Italian: distractors.en.txt's, said as Italian speakers say them.
+accendi le luci
+spegni la luce del corridoio
+accendi la luce del portico
+abbassa le luci
+rendi le luci più luminose
+imposta le luci su bianco caldo
+fai le luci viola
+sono spente le luci al piano di sotto
+accendi il ventilatore
+imposta il ventilatore a velocità media
+accendi il riscaldamento
+imposta la temperatura a 21 gradi
+che temperatura c'è in casa
+rinfresca la stanza
+spegni il condizionatore
+l'umidità è alta
+apri le tapparelle
+chiudi le tende del soggiorno
+apri il garage
+chiudi a chiave la porta sul retro
+apri la serratura della porta d'ingresso
+la finestra è aperta
+la porta sul retro è chiusa a chiave
+attiva l'allarme
+disattiva l'allarme
+fammi vedere la telecamera della porta d'ingresso
+chi c'è alla porta
+avvia l'aspirapolvere
+la lavastoviglie ha finito
+accendi la macchina del caffè
+preriscalda il forno a 180 gradi
+spegni la tv
+accendi la tv in camera da letto
+metti un po' di musica
+metti del jazz in cucina
+metti la prossima canzone
+torna al brano precedente
+metti in pausa la musica
+riprendi la riproduzione
+ferma la musica
+abbassa il volume
+imposta il volume al 30 per cento
+togli l'audio alla tv
+riattiva l'audio dell'altoparlante
+che canzone è questa
+metti il telegiornale
+metti la mia playlist
+riproduci la mia musica in ordine casuale
+imposta un timer di cinque minuti
+avvia un timer di mezz'ora
+annulla il timer
+quanto tempo manca
+metti in pausa il timer
+imposta una sveglia alle 6
+cancella la mia sveglia
+posticipa
+che ore sono
+che giorno è oggi
+che giorno è domani
+che tempo fa
+domani ci sarà il sole
+quanto vento c'è fuori
+quali sono le previsioni del tempo
+ricordami di comprare il latte
+quali sono i miei promemoria per domani
+aggiungi un evento al mio calendario
+cosa ho in calendario oggi
+quando è la mia prossima riunione
+aggiungi le uova alla lista della spesa
+cosa c'è nella lista delle cose da fare
+togli il latte dalla lista della spesa
+chiama la mamma
+manda un messaggio a giovanni
+leggi i miei messaggi
+quali sono le notizie di oggi
+raccontami una barzelletta
+come stai
+grazie
+lascia perdere
+stop
+annulla
+aiuto
+cosa sai fare
+buongiorno
+sono a casa
+vado a dormire
+qual è la capitale della francia
+quanto è alto l'everest
+chi è il presidente
+quanto è lontana la luna
+quanto fa 7 per 8
+converti 10 miglia in chilometri
+come si dice ciao in spagnolo
+cosa significa serendipità
+quanti anni ha l'universo
+quanti abitanti ha il canada
+trova il mio telefono
+dov'è la mia macchina
+quanta batteria è rimasta sul mio telefono
+c'è qualcuno in casa
+attiva la modalità notte
+avvia il film
+avvia la scena buonanotte
+attiva la modalità fuori casa

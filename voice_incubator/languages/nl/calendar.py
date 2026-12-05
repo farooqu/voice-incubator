@@ -500,6 +500,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
     return {"brief": "Wekker gezet.", "specific": specific, "verbose": f"{specific[:-1]}, over {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Er staat al een wekker voor {said_when(start, rrule, now)}."
+
+
 def reminder_set(what_said: str, start: datetime, rrule: str | None, now: datetime, relative: bool) -> dict[str, str]:
     at = f"over {_from_now(start, now)}" if relative else _at(start, rrule, now)
     told = f": {what_said}" if what_said else ""

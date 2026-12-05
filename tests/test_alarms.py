@@ -79,6 +79,19 @@ def test_when(said, alarm, start, rrule, rest):
         ("7a.m.", True, "2026-10-22 07:00", ""),
         ("5.50 p.m.", True, "2026-10-21 17:50", ""),
         ("at 9 p.m. to call mom", False, "2026-10-21 21:00", "to call mom"),
+        # Number words joined by hyphens (#53): not 11 o'clock with a word that's no time.
+        ("eleven fifty-five", True, "2026-10-21 23:55", ""),
+        ("Eleven Fifty-Five.", True, "2026-10-21 23:55", ""),
+        ("seven-thirty tomorrow", True, "2026-10-22 07:30", ""),
+        ("seven-oh-five tomorrow", True, "2026-10-22 07:05", ""),
+        ("twenty-five past six tomorrow", True, "2026-10-22 06:25", ""),
+        ("in twenty-five minutes", True, "2026-10-21 14:25", ""),
+        # ... and only number words.
+        ("at five forty-five to call my mother-in-law", False, "2026-10-21 17:45", "to call my mother-in-law"),
+        # "In 3 days" says the day; its number is no hour.
+        ("in 3 days at 7", True, "2026-10-24 07:00", ""),
+        ("at 7 in twenty-one days", True, "2026-11-11 07:00", ""),
+        ("in two days at 7 am to call mom", False, "2026-10-23 07:00", "to call mom"),
     ],
 )
 def test_what_speech_to_text_makes_of_it(said, alarm, start, rest):
@@ -100,6 +113,9 @@ def test_no_time_is_none():
     assert calendar().when("to call room 517", NOW) is None
     assert calendar().when("to pay 5.50 to dad", NOW) is None
     assert calendar().when("", NOW, alarm=True) is None
+    # A day but no time: asked when, not read as 3 o'clock.
+    assert calendar().when("in 3 days", NOW, alarm=True) is None
+    assert calendar().wants_time("to call mom in twenty-one days")
 
 
 def test_what_is_said_back():
@@ -121,6 +137,29 @@ def test_alarm():
     assert plan.create == {"kind": "alarm", "summary": "Alarm", "start": NOW.replace(hour=7, minute=30) + timedelta(days=1),
                            "rrule": None}
     assert alarms.plan("alarm", {}, NOW, [], []).outcome == "missing_time"
+
+
+def test_an_alarm_set_already_is_not_set_twice():
+    """#54: one that rings then already -- the same, or a repeating one on its
+    next time -- is said, not added again."""
+    half_seven = _event("1", 7, 30)
+    weekdays = _event("2", 7, rrule="FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR")  # next: tomorrow, a Thursday
+    plan = alarms.plan("alarm", {"time": "7:30 tomorrow"}, NOW, [half_seven], [])
+    assert plan.outcome == "already" and plan.create is None
+    assert plan.speech == "There's already an alarm set for 7:30 AM tomorrow."
+    plan = alarms.plan("alarm", {"time": "7 tomorrow"}, NOW, [half_seven, weekdays], [])
+    assert plan.outcome == "already" and plan.speech == "There's already an alarm set for 7 AM every weekday."
+    assert alarms.plan("alarm", {"time": "every weekday at 7"}, NOW, [weekdays], []).outcome == "already"
+    # Another time, another day, or a repeat of its own: set.
+    for said in ("7:30 pm tomorrow", "7:30 on friday", "every day at 7"):
+        assert alarms.plan("alarm", {"time": said}, NOW, [half_seven, weekdays], []).create is not None, said
+
+
+@pytest.mark.parametrize("code", languages.codes())
+def test_every_language_says_an_alarm_is_set_already(code):
+    languages.use(code)
+    said = alarms.outcome_examples()["alarm"]
+    assert said["already"] and said["already"] != said["done"]
 
 
 def test_reminder_with_or_without_a_time():

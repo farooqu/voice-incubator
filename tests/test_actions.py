@@ -26,6 +26,8 @@ class StubHass:
         self.fail = False
         self.script_response: Any = None
         self.services: list[tuple[str, dict]] = []
+        self.domains: list[str] = []
+        """Each service's domain."""
         self.events: list[dict] = []
         self.old_events: list[dict] = []
         self.todo_items: dict[str, list[dict]] = {}
@@ -43,6 +45,7 @@ class StubHass:
         if self.fail:
             raise HassError("Timer not found")
         self.services.append((service, data))
+        self.domains.append(domain)
         if domain == "todo" and service == "get_items":
             return {target["entity_id"]: {"items": list(self.todo_items.get(target["entity_id"], []))}}
         return {target["entity_id"]: {"timer_id": "9"}} if return_response else None
@@ -67,10 +70,10 @@ class StubTimers:
         return self.running
 
 
-def run(spec, hass, slots=None, integration=None, dry_run=False, names=None):
+def run(spec, hass, slots=None, integration=None, dry_run=False, names=None, satellite=SATELLITE):
     command = parse_command("c", {"description": "do it", "examples": ["do it"], **spec})
     decision = Decision({"transcript": "do it"}, command, command.behavior, "command", slots=slots or {})
-    return asyncio.run(actions.run(hass, decision, SATELLITE, None, dry_run, integration, names=names))
+    return asyncio.run(actions.run(hass, decision, satellite, None, dry_run, integration, names=names))
 
 
 PAUSE = {"timer": "pause", "response": {"done": "Paused.", "no_timers": "Nothing to pause.", "already": "{{ result.speech }} Say resume."}}
@@ -94,6 +97,13 @@ def test_timer_responses_by_outcome():
     assert hass.events[0]["response"] == "Paused." and hass.events[0]["timer"]["name"] == "tea"
     # And under the name from before the rename, for now.
     assert hass.old_events == hass.events
+    # The timer list's own actions: an integration's from before Home
+    # Assistant had timer lists, or Home Assistant's.
+    assert hass.domains == ["voice_timer_list"]
+    own = dataclasses.replace(SATELLITE, timer_list="timer_list.k_timers")
+    done = run(PAUSE, hass, integration=StubTimers([{**TEA, "status": "active"}]), satellite=own)
+    assert done.name == "done" and hass.domains[-1] == "timer_list"
+    assert done.sequence[0]["action"] == "timer_list.pause_timer"
 
 
 def test_a_command_asks_first():
@@ -789,3 +799,32 @@ def test_the_intercom_connects_where_someone_was_last_heard():
         one["heard"] = None
     assert connect().name == "done" and satellites.connected[-1] == "couch"
     assert (connect("living_room").name, len(satellites.connected)) == ("do_not_disturb", 3)
+
+
+class StubSaid:
+    """The satellites: what one said last."""
+
+    def __init__(self, said=None):
+        self.said = said
+
+    def last_said(self, key):
+        return self.said
+
+
+def test_repeat_says_again_what_the_satellite_said_last():
+    hass = StubHass()
+
+    def repeat(said, **spec):
+        command = parse_command("r", {"description": "say that again", "examples": ["say that again"], "repeat": "last", **spec})
+        decision = Decision({"transcript": "say that again"}, command, command.behavior, "command", slots={})
+        return asyncio.run(actions.run(hass, decision, SATELLITE, None, False, satellites=StubSaid(said)))
+
+    outcome = repeat("It's 5:30 PM.")
+    assert (outcome.name, outcome.speech) == ("done", "It's 5:30 PM.")
+    assert (repeat(None).name, repeat(None).speech) == ("nothing_said", "I haven't said anything yet.")
+    # Never just a beep: it's asked for what was said.
+    assert repeat("It's 5:30 PM.", verbosity="beep").speech == "It's 5:30 PM."
+    # Its own responses: result.said is what it said last.
+    custom = {"done": "I said: {{ result.said }}", "nothing_said": "Nothing yet."}
+    assert repeat("It's 5:30 PM.", response=custom).speech == "I said: It's 5:30 PM."
+    assert repeat(None, response=custom).speech == "Nothing yet."

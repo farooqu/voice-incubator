@@ -632,6 +632,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
             "verbose": f"{specific[:-1]}, {first} {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Вже є будильник, що {'дзвонитиме' if rrule else 'задзвонить'} {said_when(start, rrule, now)}."
+
+
 def reminder_set(what_said: str, start: datetime, rrule: str | None, now: datetime, relative: bool) -> dict[str, str]:
     at = f"через {_from_now(start, now)}" if relative else said_when(start, rrule, now)
     specific = f"Нагадаю {at}: {what_said}." if what_said else f"Нагадаю {at}."

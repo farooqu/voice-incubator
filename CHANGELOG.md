@@ -1,5 +1,89 @@
 # Changelog
 
+## 0.3.9
+
+- **Timer ringing switch.** Each satellite has a Timer ringing switch in
+  Home Assistant, as the Voice PE's own firmware has (#49). It is on while a
+  timer, an alarm or a reminder rings there. Turning it off stops the
+  ringing, as "stop" would. Turning it on rings the satellite, so an
+  automation can ring it. Needs the integration's 0.3.0.
+- **Timers are Home Assistant's own timer lists**, from Home Assistant
+  2026.12 with the integration's 0.3.0. Its timers card shows them, and can
+  add, pause, cancel or remove a timer. Removing a ringing timer stops the
+  ringing (#49). Its Assist finds them too ("how long is left on the pizza
+  timer?" from a phone), by area. The lists keep their names and areas
+  (`voice_timer_list.kitchen_timers` is now `timer_list.kitchen_timers`).
+  Automations should move to the `timer_list.timer_*` triggers: the
+  `voice_incubator.timer_*` ones still work until a later release. An
+  integration from before keeps working as it did.
+- **"Eleven fifty-five" is 11:55.** An English alarm or reminder said with
+  hyphenated numbers, as speech-to-text writes them, was set for the hour
+  alone: 11 AM (#53). "Seven-thirty" and "twenty-five past six" lost their
+  minutes too. And "in 3 days at 7" is 7:00 in three days, not 3:07.
+- **An alarm isn't set twice.** Asked for one at a time an alarm already
+  rings -- the same one, or a repeating one on its next time -- the
+  satellite says "There's already an alarm set for 11 AM." rather than
+  adding another to the calendar (#54). In every language (machine-translated
+  outside English).
+
+## 0.3.8
+
+- **Satellites by address.** For satellites mDNS doesn't reach -- on
+  another VLAN, or a container's own network -- Settings lists them by host
+  name or IP address, with a port when it isn't 6055. Each is asked once
+  which satellite it is, then served as any other, and followed to its new
+  address when its lease moves (#3, #24).
+- **"Repeat that" says again what the satellite said last:** an answer, an
+  announcement or a timer -- "say that again", "what did you say",
+  "pardon" (#45). A new command in the library's Satellites group, in every
+  language; "repeat" alone is still the music's.
+
+## 0.3.7
+
+- **"Okay Nabu" is heard however Nabu is said:** "NAB-oo", "NAH-boo" or
+  "nuh-BOO". "NAH-boo", the way German speakers say it, was refused as the
+  rival "okay nahbu" (#37), and British speakers lost to "okay nabby". On
+  the Wake Word Collective's recordings, German wake words are accepted
+  86.6% of the time instead of 53.9%, Swiss German 88.3% instead of 40.5%,
+  British 92.5% instead of 65.5%.
+- **Home Assistant's sentence triggers are heard as examples in German and
+  Dutch.** Every one was matched only on the transcript, so the meaning
+  fallback couldn't choose it (#47).
+- **"Display an" is no longer Never mind.** Outside English, meaning weighed
+  a sentence only against the home's own commands: with few of them, a
+  request the home has no command for came closest to Never mind, and
+  nothing happened (#38). Every language now has English's everyday
+  requests to weigh it against, and Never mind is run for a sentence like
+  it only when meaning is as sure as it must be to run any command. One said
+  loosely ("Nein danke") may now get "Sorry" instead.
+- **Each language starts with the time, the date and Never mind.** A home
+  first run in one language and then in another had them only in the
+  first, and nothing answered in the new one until commands were added by
+  hand (#41). Now each gets them the first time the app runs in it; deleted,
+  they stay deleted.
+- **A commands file from a later version still loads.** A top-level key
+  this version doesn't know is kept as it is and logged, instead of no
+  commands being heard at all, so going back a version keeps working.
+- **A speech-to-text entity can overrule a misheard name.** With one on
+  "Always run" (Home Assistant Cloud's, say), a sentence it heard as another
+  command, or with other names, is no longer taken as is: "turn off Home
+  Assistant light", heard as "all the systemistant light", turned off the
+  office.
+- **Wake words run faster on the Voice PE** with firmware 2026.11.25 or
+  later: the app aligns a wake word's weights for the firmware's esp-nn
+  kernels (okay_nabu 1.0 ms per run, 1.9 ms with an older app, 3.8 ms on
+  older firmware). Older firmware reads them as before.
+
+## 0.3.6
+
+- **Home Assistant Cloud's voice is heard over the call.** On a satellite
+  without a media player, a voice that streams its audio (Home Assistant
+  Cloud, Wyoming) was read as empty, and Piper said every reply instead
+  (#34).
+- **An agent that acts without a word is done,** not "Sorry, I didn't
+  understand": the acknowledgement sound, or at night the blink for done
+  (#33).
+
 ## 0.3.5
 
 - **Announcements need a place.** "Announce dinner is ready" alone no

@@ -100,7 +100,7 @@ RATIO_RIVALS: dict[str, tuple[str, ...]] = {
         f"okay {word}"
         for word in (
             "bamboo", "dabu", "knobby", "labu", "mabu", "naba", "nabil", "nabo",
-            "nadia", "nadu", "nagu", "nahbu", "nalu", "namu", "nancy", "nanu",
+            "nadia", "nadu", "nagu", "nalu", "namu", "nancy", "nanu",
             "naomi", "napkin", "napu", "naru", "naruto", "nasu", "natalie",
             "natasha", "nature", "navu", "nebula", "neighbor", "nemo", "nina",
             "nolan", "noodle", "north", "nova", "nozzle", "nugget", "taboo",

@@ -406,6 +406,10 @@ def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, st
     return {"brief": "Réveil réglé.", "specific": specific, "verbose": f"{specific[:-1]}, dans {_from_now(start, now)}."}
 
 
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    return f"Un réveil est déjà réglé {said_when(start, rrule, now)}."
+
+
 def _infinitive(text: str) -> bool:
     """Whether a reminder's text is something to do ("appeler maman"), said
     after "de"; else it is said as it is, after a colon."""

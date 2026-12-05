@@ -74,7 +74,7 @@ from adapt_ctc.template import MAX_SENTENCES
 from adapt_ctc.text import sentence_key
 
 from . import languages
-from .commands import COMMAND_ID, FALLBACK_STEPS, Behavior, Command, area_ids, base_config
+from .commands import COMMAND_ID, FALLBACK_STEPS, Behavior, Command, area_ids, base_config, keyword_compounds
 from .hass import HassError, HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
@@ -393,9 +393,11 @@ def _speakable(sentences: list[str], language: str) -> bool:
     """Whether adapt-ctc takes them as examples (it spells every word)."""
     config = base_config()
     config["intents"] = {"trigger": {"description": "trigger", "examples": sentences}}
+    keyword_compounds(config)  # as the commands' config has them (#47)
     try:
         parse_config(config)
-    except ConfigError:
+    except ConfigError as err:
+        _LOGGER.debug("Not heard as examples (%s): %s", language, err)
         return False
     return True
 

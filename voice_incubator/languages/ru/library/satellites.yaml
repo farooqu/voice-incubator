@@ -1,6 +1,6 @@
 # The satellites (Russian), as the English library's satellites.yaml:
-# announcements between them, the intercom, a satellite's own volume, and
-# never mind.
+# announcements between them, the intercom, a satellite's own volume, never
+# mind, and the last thing said, again.
 #
 # An announcement is said on the other satellites, after a chime: those in the
 # area or on the floor named, or every one when that is said ("everywhere").
@@ -121,3 +121,13 @@ commands:
     # default nothing said, not even a sound: the satellite stops listening.
     # Give it a response (Only respond) or a beep to hear that it did.
     examples: [неважно, забудь, отмена, отмени, ничего, не надо, проехали, забей, ничего не надо]
+
+  repeat:
+    title: Repeat that
+    icon: mdi:replay
+    description: повторить то, что устройство сказало последним
+    # Said whole only, as never mind: "repeat this song" is the music's. What
+    # this satellite said last -- an answer, an announcement, a timer -- said
+    # again; with nothing said yet (since the app started), it says so.
+    examples: [повтори, повтори ещё раз, повторите, скажи ещё раз, что ты сказал, можешь повторить]
+    repeat: last

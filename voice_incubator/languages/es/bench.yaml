@@ -68,6 +68,7 @@ sentences:
   - ["Cancela el temporizador.", cancel_timer, {}, "a timer"]
   - ["¿Cuánto tiempo le queda al temporizador?", timer_status, {}, "a timer question"]
   - ["Olvídalo.", never_mind, {}, "an example sentence"]
+  - ["Repite eso.", repeat, {}, "what was said last, again"]
   # Lights: brighter, dimmer, the white, a brightness by turning down.
   - ["Sube la luz.", brighter_here, {}, "brighter, here"]
   - ["Sube un poco la luz del salón.", brighter_place, {area: [salon]}, "brighter, an area"]

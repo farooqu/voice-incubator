@@ -129,6 +129,10 @@ class HassTranscriber:
     calls it from its thread; the request runs on the event loop. The text is
     asked for once, and only if the engine needs it."""
 
+    streamed = False
+    """Hearing the command as it is said ("Always run"): its transcript is
+    coming whether the engine needs it or not."""
+
     def __init__(
         self,
         hass: HomeAssistant,
@@ -221,6 +225,8 @@ class StreamingTranscriber(HassTranscriber):
     upload -- or not at all; the transcript is had either way (``result``).
     Should the stream fail, a request as without it is made; should that
     fail, the TDT head stands in."""
+
+    streamed = True
 
     def __init__(
         self,

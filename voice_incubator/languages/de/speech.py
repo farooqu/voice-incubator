@@ -144,6 +144,10 @@ INTERCOM_FIRMWARE = "Die Gegensprechanlage braucht neuere Firmware auf beiden Sa
 INTERCOM_HERE = "Da bist du gerade."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "Ich habe noch nichts gesagt."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Küche",

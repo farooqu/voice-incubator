@@ -133,6 +133,10 @@ INTERCOM_FIRMWARE = "L'interfono richiede un firmware più recente su entrambi i
 INTERCOM_HERE = "È qui che ti trovi."
 """The intercom asked for the satellite's own area, with none other there."""
 
+NOTHING_SAID = "Non ho ancora detto niente."
+"""Asked to repeat what the satellite said last, with nothing said since the
+app started."""
+
 
 EXAMPLE_NAMES = {
     "room": "Cucina",

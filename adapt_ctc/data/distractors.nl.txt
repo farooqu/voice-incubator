@@ -1,0 +1,109 @@
+# Everyday requests to a voice assistant, for matching example sentences by
+# embedding: they compete as "none of the examples", so a transcript must be
+# closer to an example than to any of these. Ones close to an example of the
+# config are dropped (`embedding_distractor_cutoff`). One per line.
+# Dutch: distractors.en.txt's, said as Dutch speakers say them.
+doe het licht aan
+doe het licht in de gang uit
+zet de lamp op het terras aan
+dim het licht
+maak het licht feller
+zet het licht op warm wit
+maak het licht paars
+is het licht beneden uit
+zet de ventilator aan
+zet de ventilator op stand twee
+zet de verwarming aan
+zet de temperatuur op 21 graden
+hoe warm is het binnen
+maak het koeler
+zet de airco uit
+is de luchtvochtigheid hoog
+doe de jaloezieën open
+doe de gordijnen in de woonkamer dicht
+doe de garagedeur open
+doe de achterdeur op slot
+doe de voordeur van het slot
+staat het raam open
+zit de achterdeur op slot
+zet het alarm aan
+zet het alarm uit
+laat de camera bij de voordeur zien
+wie staat er voor de deur
+start de stofzuiger
+is de vaatwasser klaar
+zet het koffiezetapparaat aan
+verwarm de oven voor op 180 graden
+zet de tv uit
+zet de tv in de slaapkamer aan
+speel wat muziek
+speel jazz in de keuken
+speel het volgende nummer
+ga terug naar het vorige nummer
+pauzeer de muziek
+ga verder met afspelen
+stop de muziek
+zachter
+zet het volume op 30 procent
+zet het geluid van de tv uit
+zet het geluid van de speaker weer aan
+welk nummer is dit
+speel het nieuws
+speel mijn afspeellijst
+speel mijn muziek in willekeurige volgorde
+zet een timer van vijf minuten
+start een timer voor een half uur
+annuleer de timer
+hoeveel tijd is er nog over
+pauzeer de timer
+zet een wekker om 6 uur
+zet mijn wekker uit
+snooze
+hoe laat is het
+welke datum is het vandaag
+welke dag is het morgen
+wat voor weer is het
+wordt het morgen zonnig
+hoe hard waait het buiten
+wat is de weersverwachting
+herinner me eraan melk te kopen
+wat zijn mijn herinneringen voor morgen
+zet een afspraak in mijn agenda
+wat staat er vandaag in mijn agenda
+wanneer is mijn volgende vergadering
+zet eieren op de boodschappenlijst
+wat staat er op de takenlijst
+haal melk van mijn boodschappenlijst
+bel mama
+stuur een bericht naar jan
+lees mijn berichten voor
+wat is het nieuws vandaag
+vertel een grap
+hoe gaat het met je
+dank je wel
+laat maar
+stop
+annuleer
+help
+wat kun je allemaal
+goedemorgen
+ik ben thuis
+ik ga slapen
+wat is de hoofdstad van frankrijk
+hoe hoog is de mount everest
+wie is de minister-president
+hoe ver is de maan
+wat is 7 keer 8
+reken 10 mijl om naar kilometer
+hoe zeg je hallo in het spaans
+wat betekent serendipiteit
+hoe oud is het heelal
+hoeveel inwoners heeft canada
+zoek mijn telefoon
+waar is mijn auto
+hoeveel batterij heeft mijn telefoon nog
+is er iemand thuis
+zet de nachtmodus aan
+start de film
+start de welterusten scène
+zet de afwezigheidsmodus aan

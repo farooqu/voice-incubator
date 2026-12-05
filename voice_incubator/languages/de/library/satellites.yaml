@@ -1,6 +1,6 @@
 # The satellites (German), as the English library's satellites.yaml:
-# announcements between them, the intercom, a satellite's own volume, and
-# never mind.
+# announcements between them, the intercom, a satellite's own volume, never
+# mind, and the last thing said, again.
 #
 # An announcement is said on the other satellites, after a chime: those in the
 # area or on the floor named, or every one when that is said ("everywhere").
@@ -116,3 +116,13 @@ commands:
     # by default nothing said, not even a sound: the satellite stops listening.
     # Give it a response (Only respond) or a beep to hear that it did.
     examples: [vergiss es, egal, abbrechen, nichts, schon gut]
+
+  repeat:
+    title: Repeat that
+    icon: mdi:replay
+    description: noch einmal sagen, was der Satellit zuletzt gesagt hat
+    # Said whole only, as never mind: "repeat this song" is the music's. What
+    # this satellite said last -- an answer, an announcement, a timer -- said
+    # again; with nothing said yet (since the app started), it says so.
+    examples: [wiederhole das, wiederhol das, sag das noch mal, sag das nochmal, was hast du gesagt, wie bitte, kannst du das wiederholen]
+    repeat: last

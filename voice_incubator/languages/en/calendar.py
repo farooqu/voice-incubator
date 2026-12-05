@@ -103,10 +103,18 @@ def _run(words: list[str], from_end: bool, alarm: bool = False) -> tuple[int, in
     return begin, end
 
 
+_SAID_NUMBER = "|".join(sorted(_NUMBER_WORDS - {"a", "an"}, key=len, reverse=True))
+_HYPHENATED = re.compile(rf"\b(?:{_SAID_NUMBER})(?:-(?:{_SAID_NUMBER}))+\b", re.IGNORECASE)
+"""Number words speech-to-text joins with hyphens: "fifty-five", "seven-thirty",
+"seven-oh-five" (#53)."""
+
+
 def _joined(text: str) -> str:
     """The day words speech-to-text splits: "to morrow" (or "morrow", its
     "to" taken for the reminder's), and "to night" or "to day" before a time
-    or at the end."""
+    or at the end. And the number words it hyphenates, apart: "eleven
+    fifty-five" is 11:55, not 11 o'clock with a word that's no time."""
+    text = _HYPHENATED.sub(lambda found: found.group(0).replace("-", " "), text)
     text = re.sub(r"(?:\bto\s+|^\s*)morrow\b", "tomorrow", text, flags=re.IGNORECASE)
     return re.sub(
         r"\bto\s+(night|day)\b(?=\s*(?:$|[,.!?]|at\b|by\b|\d|" + "|".join(sorted(_NUMBER_WORDS)) + r"\b))",
@@ -159,6 +167,9 @@ def _read(said: str, now: datetime, alarm: bool) -> When | None:
             return None
         unit = 60 if found.group(2).startswith("minute") else 3600
         return When(now + timedelta(seconds=float(amount) * unit), relative=True)
+    bare = re.fullmatch(r" in (\S+(?: \S+)?) ", s)
+    if bare and parse_num(bare.group(1)):
+        return None  # "in 3" (of "in 3 days"): no time of day
 
     rule, days = None, None
     if re.search(r" (every day|daily|every morning|every night|every evening|each day) ", s):
@@ -173,6 +184,10 @@ def _read(said: str, now: datetime, alarm: bool) -> When | None:
             rule, days = "FREQ=WEEKLY;BYDAY=" + ",".join(CODES[i] for i in repeated), repeated
 
     date = _date(s, now) if rule is None else None
+    # "in 3 days" says the day: its number is no hour ("in 3 days at 7" is 7:00).
+    days_ahead = re.search(r" in (\S+(?: \S+)?) days? ", s)
+    if days_ahead and parse_num(days_ahead.group(1)):
+        s = s.replace(days_ahead.group(0), " ")
 
     numbers = sorted(_NUMBER_WORDS - {"a", "an", "half", "quarter"})
     if not re.search(r"\d|noon|midday|midnight| (?:" + "|".join(numbers) + ") ", s):
@@ -227,7 +242,7 @@ def _date(s: str, now: datetime) -> Any:
     if found:
         ahead = (DAYS.index(found.group(1)) - now.weekday()) % 7
         date = (now + timedelta(days=ahead or (7 if f" next {found.group(1)} " in s else 0))).date()
-    found = re.search(r" in (\S+) days? ", s)
+    found = re.search(r" in (\S+(?: \S+)?) days? ", s)  # "in 3 days", "in twenty one days"
     if found and parse_num(found.group(1)):
         date = (now + timedelta(days=int(parse_num(found.group(1))))).date()
     return date
@@ -254,9 +269,9 @@ def about(text: str) -> list[str]:
 
 def wants_time(text: str) -> bool:
     """Whether ``text`` names a day or a repeat but no time ("tomorrow", "every
-    Monday"): asked what time."""
+    Monday", "in 3 days"): asked what time."""
     s = " " + text.lower() + " "
-    return bool(re.search(rf" (tomorrow|today|tonight|every|daily|weekdays|weekends|{_DAY}s?) ", s))
+    return bool(re.search(rf" (tomorrow|today|tonight|every|daily|weekdays|weekends|{_DAY}s?|in \S+(?: \S+)? days?) ", s))
 
 
 def what(text: str) -> str:
@@ -331,6 +346,11 @@ def _from_now(start: datetime, now: datetime) -> str:
 def alarm_set(start: datetime, rrule: str | None, now: datetime) -> dict[str, str]:
     specific = f"Set an alarm for {said_when(start, rrule, now)}."
     return {"brief": "Set an alarm.", "specific": specific, "verbose": f"{specific[:-1]}, in {_from_now(start, now)}."}
+
+
+def alarm_already(start: datetime, rrule: str | None, now: datetime) -> str:
+    """Setting an alarm for when one rings already: that one (#54)."""
+    return f"There's already an alarm set for {said_when(start, rrule, now)}."
 
 
 def reminder_set(what_said: str, start: datetime, rrule: str | None, now: datetime, relative: bool) -> dict[str, str]:
