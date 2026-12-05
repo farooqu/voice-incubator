@@ -24,7 +24,7 @@ from soundfile import SoundFileError
 from adapt_ctc.config import ConfigError
 from adapt_ctc.runtime import release_memory
 
-from . import actions, alarms, areas, corrected, downloads, kaldi_mode, languages, people, piper_voices, skills, timers, tones
+from . import actions, alarms, areas, corrected, downloads, kaldi_mode, languages, people, piper_voices, realtime, skills, timers, tones
 from .duplex import Duplex
 from .skills import skill_response
 from .agent import HOME_ASSISTANT_AGENT, KEEP_SECONDS, Agent, Answered, Streamed, conversation_key
@@ -34,7 +34,7 @@ from .commands import HOME_TAKEN, VERBOSITY, command_of
 from . import addresses as satellite_addresses
 from .discover import Device, Discovery
 from .discover import Device as Found
-from .endpoint import VADS, WAKE_SECONDS, EndOfSpeech, Endpointer, micro_available, vad_gain, warm_start
+from .endpoint import OTHER_SCORE, VADS, WAKE_SECONDS, WINDOW, EndOfSpeech, Endpointer, micro_available, vad_gain, warm_start
 from .endpoint import parse as parse_end_of_speech
 from .fallback import (
     DEFAULT_FALLBACK_MODEL,
@@ -412,6 +412,7 @@ class Options:
     silence_seconds: float = 1.0
     max_command_seconds: float = 15.0
     drain_timeout: float = 30.0
+    realtime_tts: str | None = None
     save_dir: Path | None = None
     """Also write each call's audio here, per device (the bench layout)."""
     tdt: bool = True
@@ -617,6 +618,10 @@ class Call:
     follow_up: FollowUp | None = None
     """What it answers: a call the satellite started for an answer, with no
     wake word (voice_incubator/follow_up.py)."""
+    agent_stream: Streamed | None = None
+    """The agent's response, if it has started streaming but may not have been played yet."""
+    aec_at: float | None = None
+    realtime_capture: realtime.Capture | None = None
 
 
 @dataclass
@@ -657,6 +662,9 @@ class Session:
     """Failed connects past the longest delay go to the debug log, until one works."""
     call: Call | None = None
     drained: asyncio.Event = field(default_factory=asyncio.Event)
+    reply_id: int = 0
+    reply_drained: asyncio.Event = field(default_factory=asyncio.Event)
+    reply_flushed: asyncio.Event = field(default_factory=asyncio.Event)
     device_id: str = "unknown-device"
     satellite: str = ""
     """The satellite's key (its MAC) once it has said HELLO."""
@@ -2188,8 +2196,15 @@ class VoiceIncubatorApp:
                     # which surfaces as ETIMEDOUT rather than a ConnectionError.
                     _LOGGER.warning("[%s] Connection lost: %s", session, err)
                 finally:
-                    _cancel_stt(session.call)
+                    call = session.call
+                    _cancel_stt(call)
                     session.call = None
+                    session.follow_up = None
+                    if (call is not None and call.responding is not None and (
+                        call.realtime_capture is not None or call.agent_stream is not None
+                        or (call.follow_up is not None and call.follow_up.kind == "agent")
+                    )):
+                        call.responding.cancel()
                     session.writer = None
                     if session.satellite:
                         self.integration.unwant(session.satellite)
@@ -2334,9 +2349,20 @@ class VoiceIncubatorApp:
             return
 
         if msg_type == Message.AUDIO_IN_AEC:
-            if session.call is not None:
-                session.call.aec += payload
-                self._feed_stt(session.call)
+            call = session.call
+            if call is not None:
+                call.aec_at = time.monotonic()
+                if call.realtime_capture is not None:
+                    call.realtime_capture.feed(payload)
+                else:
+                    call.aec += payload
+                    self._feed_stt(call)
+            return
+
+        if msg_type in (Message.REPLY_DRAINED, Message.REPLY_FLUSHED):
+            if (session.call is not None and session.call.realtime_capture is not None
+                    and len(payload) == 4 and int.from_bytes(payload, "big") == session.reply_id):
+                (session.reply_drained if msg_type == Message.REPLY_DRAINED else session.reply_flushed).set()
             return
 
         info = json.loads(payload) if payload else {}
@@ -2385,6 +2411,7 @@ class VoiceIncubatorApp:
             self._live_call_ended(session)
             reason = str(info.get("reason") or "")
             _LOGGER.info("[%s] Device ended call: %s", session, reason)
+            session.follow_up = None
             call = session.call
             if call is not None and call.record is not None and call.record.finished is None:
                 cancelled = reason == "cancelled"
@@ -2815,6 +2842,8 @@ class VoiceIncubatorApp:
         call.split_bytes = call.preroll_bytes
         self._start_kaldi(call, kaldi_mode.ANSWER, call.split_bytes)
         await self._start_stt(session, call)
+        if session.call is not call or call.finished:
+            return
         call.endpointer = Endpointer(self.end_of_speech(session.satellite), gain=asked.gain, warm=asked.warm)
         call.endpointer.watch(False)  # an answer is short, and whoever was answered gives it
         call.command += bytes(call.audio[call.split_bytes :])
@@ -2825,6 +2854,8 @@ class VoiceIncubatorApp:
     async def _watchdog(self, session: Session, call: Call) -> None:
         """End the call even if the VAD never fires or audio stops arriving."""
         longest = self.end_of_speech().max_seconds
+        if call.follow_up is not None and call.follow_up.deadline is not None:
+            longest = min(longest, max(0.0, call.follow_up.deadline - time.monotonic()))
         await asyncio.sleep(longest)
         if session.call is call and not call.finished:
             why, details = self._timed_out(call)
@@ -3366,19 +3397,35 @@ class VoiceIncubatorApp:
     async def _respond(self, session: Session, call: Call) -> None:
         """Recognize the command and do it. Whatever goes wrong, the call is
         answered and hung up rather than left open on the satellite. The
-        heard sound plays the moment the command ended."""
+        heard sound plays the moment the command ended, except for a skipped
+        agent follow-up."""
         satellite = self.satellite(session.satellite)
         here = satellite.settings
-        if here["sounds"] and not satellite.night:
-            call.cues = Cues(self, session, here["instrument"], here["pitch"])
-            await call.cues.sound("heard")
+        asked = call.follow_up
         try:
+            if asked is not None and await self._off_speaker(call, asked):
+                if session.call is not call:
+                    return
+                if call.record is not None:
+                    self.calls.finish(call.record, "ignored", "different voice on agent follow-up")
+                if asked.deadline is None:
+                    settings = call.endpointer.settings
+                    asked = replace(asked, deadline=call.started + min(settings.no_speech_seconds, settings.max_seconds))
+                await self._hang_up(session, "off_speaker", listen=asked)
+                return
+            if session.call is not call:
+                return
+            if here["sounds"] and not satellite.night:
+                call.cues = Cues(self, session, here["instrument"], here["pitch"])
+                await call.cues.sound("heard")
             await self._respond_unguarded(session, call)
         except Exception as err:  # noqa: BLE001 - the satellite must hear back
             _LOGGER.exception("[%s] Call failed", session)
             if call.record is not None and call.record.finished is None:
                 call.record.stage("error", error=repr(err))
                 self.calls.finish(call.record, "error", repr(err), self._call_audio(call))
+            if call.realtime_capture is not None and (session.writer is None or session.writer.is_closing()):
+                return  # Playback could not be drained or flushed; don't send a legacy cue.
             with contextlib.suppress(Exception):
                 if satellite.night:
                     await self._event(session, "result", ok=False)
@@ -3388,10 +3435,43 @@ class VoiceIncubatorApp:
             with contextlib.suppress(Exception):
                 await self._hang_up(session, "error")
         finally:
+            if call.agent_stream is not None:
+                call.agent_stream.cancel()
             self._drop_kaldi(call)  # not recognized: an error, or the call ended
             if call.cues is not None:
                 await call.cues.stop(close=False)  # the call is over: nothing left to end
             release_memory()  # what recognizing and answering it used
+
+    async def _off_speaker(self, call: Call, asked: FollowUp) -> bool:
+        """Only skip sustained, consistently low-scoring speech. Pauses that
+        split the speech, short replies and inconclusive evidence pass as usual."""
+        speakers, ended = self.speakers, call.endpointer
+        if (asked.kind != "agent" or not asked.from_wake_word or asked.who.by != "voice"
+                or speakers is None or ended is None or len(ended.segments) != 1):
+            return False
+        segment = ended.segments[0]
+        if ended.speech_seconds < 2 * WINDOW or segment.end - segment.start < 2 * WINDOW:
+            return False
+        try:
+            reference = speakers.reference(asked.who.name)
+            if reference is None:
+                return False
+            # Cover the entire stretch; a partial or mixed match is not a veto.
+            start = segment.start
+            while True:
+                end = min(start + WINDOW, segment.end)
+                pcm = self._speaker_slice(call, end - WINDOW, end)
+                if len(pcm) < _seconds_bytes(WINDOW):
+                    return False
+                score = float(await speakers.embed_window(pcm) @ reference)
+                if not math.isfinite(score) or score >= OTHER_SCORE:
+                    return False
+                if end == segment.end:
+                    return True
+                start = end
+        except Exception:
+            _LOGGER.exception("Checking the agent follow-up's speaker failed")
+            return False
 
     async def _respond_unguarded(self, session: Session, call: Call) -> None:
         self._save(session, call)
@@ -3534,6 +3614,7 @@ class VoiceIncubatorApp:
                 decision, satellite, speaker, dry_run, record, self._wake_json(call.wake_word),
                 cue=lambda sound: self._cue(session, sound), confirmed=not session.device.listen, listens=listens,
             )
+        call.agent_stream = speech if isinstance(speech, Streamed) else None
         if outcome in ("not recognized", "error"):
             await self._cue(session, "not_understood")
         answered = outcome == "answered"
@@ -3552,6 +3633,7 @@ class VoiceIncubatorApp:
             await self._event(session, "not_recognized", heard=decision.transcript)
         else:
             await self._event(session, "recognized", text=decision.transcript, command=decision.command.id)
+        spoke = False
         if speech is None or (satellite.night and not night_mode.says(outcome, decision)):
             # Silent: not even the acknowledgement sound ("never mind"). At
             # night, a command that acts blinks how it went instead.
@@ -3565,10 +3647,19 @@ class VoiceIncubatorApp:
             await self._event(session, "responding", text=speech if isinstance(speech, str) else "")
             # In the speaker's voice (voice_for); the agent's answer in its own.
             said_by = self.agent_voice(satellite, who) if isinstance(speech, (Answered, Streamed)) else satellite
-            await self._say(session, speech, record, quiet=satellite.night, satellite=said_by)
+            if (asked is None and not dry_run and call.wake_word not in ("", "manual")
+                    and isinstance(speech, (Answered, Streamed)) and not satellite.night
+                    and await self._realtime_available(session, call, satellite, said_by)):
+                await self._realtime_conversation(session, call, decision, speech, satellite, said_by, who, summary)
+                return
+            if session.call is not call:
+                return
+            spoke = await self._say(session, speech, record, quiet=satellite.night, satellite=said_by)
         if record is not None:
             self.calls.finish(record, outcome, summary, self._call_audio(call))
-        again = self._asks_back(session, call, decision, who, dry_run, outcome, speech)
+        if session.call is not call:
+            return
+        again = self._asks_back(session, call, decision, who, dry_run, outcome, speech, spoke)
         if again is not None:
             # Its turn, heard after the question: the satellite's call for the
             # answer starts once this has played out.
@@ -3576,9 +3667,166 @@ class VoiceIncubatorApp:
         done = decision.command or answered or agent_done or asked is not None
         await self._hang_up(session, "done" if done else "not_recognized", listen=again)
 
+    async def _realtime_available(self, session: Session, call: Call, satellite: Satellite, said_by: Satellite) -> bool:
+        uri, device = self.options.realtime_tts, session.device
+        stt = self.stt_entity(satellite) if uri and device.reply_abort and device.aec else None
+        if (not stt or call.aec_at is None or time.monotonic() - call.aec_at > 1.0
+                or said_by.voice.speak_on not in (None, "", satellite.device_media_player)):
+            return False
+        try:
+            async with asyncio.timeout(1.0):
+                return (await realtime.supports_tts(uri)
+                        and bool(await self.voices.stt_language(stt, satellite.voice.stt_language))
+                        and session.call is call and time.monotonic() - call.aec_at <= 1.0)
+        except (HassError, OSError, TimeoutError, ValueError):
+            return False
+
+    async def _realtime_conversation(
+        self, session: Session, call: Call, decision: Decision, speech: Answered | Streamed,
+        satellite: Satellite, said_by: Satellite, who: people.Speaker, summary: str,
+    ) -> None:
+        settings = self.end_of_speech(session.satellite)
+        gain = call.endpointer.gain if call.endpointer is not None else 1.0
+        agent = speech.agent if isinstance(speech, Streamed) else decision.asked.agent
+        stt = self.stt_entity(satellite)
+        asked = FollowUp("agent", "", None, who, agent=agent, wake_word=self._wake_json(call.wake_word))
+        reason = "done"
+        try:
+            await self._quiet(session, close=True)
+            while session.call is call:
+                capture = realtime.Capture(settings, gain)
+                call.realtime_capture = capture
+                interrupted = await self._realtime_reply(session, speech, said_by, capture)
+                if call.record is not None and call.record.finished is None:
+                    self.calls.finish(call.record, "interrupted" if interrupted else "answered", summary, self._call_audio(call))
+                reply = decision.asked
+                if not interrupted and (reply is None or not reply.understood or reply.error
+                        or (reply.response_type == "action_done" and not reply.wants_answer)):
+                    break
+                deadline = time.monotonic() + settings.no_speech_seconds
+                await self._event(session, "listening", stage="listening")
+                words = ""
+                while session.call is call:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError
+                    async with asyncio.timeout_at(deadline):
+                        await capture.onset.wait()
+                    # Upload continuously after onset, including the pre-roll and
+                    # samples received while the previous playback was flushing.
+                    language = await self.voices.stt_language(stt, satellite.voice.stt_language)
+                    async with asyncio.timeout(settings.max_seconds + 5):
+                        words = (await self.hass.speech_to_text(stt, capture.chunks(), language)).strip()
+                    candidate = Call(0, "", audio=capture.pcm, aec=capture.pcm,
+                                     split_bytes=-capture.offset, endpointer=capture.endpointer)
+                    if not await self._off_speaker(candidate, asked):
+                        break
+                    capture = call.realtime_capture = realtime.Capture(settings, gain)
+                if session.call is not call or not words or follow_up.ends(words):
+                    break
+                decision = Decision({"transcript": words})
+                await self._event(session, "processing", stage="processing")
+                result = await self._ask_agent(decision, satellite, False, None, agent)
+                if result is None or not isinstance(result[0], (Answered, Streamed)):
+                    break
+                speech = result[0]
+                call.agent_stream = speech if isinstance(speech, Streamed) else None
+                await self._event(session, "responding", text=speech if isinstance(speech, str) else "")
+        except (HassError, ConnectionError, OSError, TimeoutError, ValueError) as err:
+            reason = "realtime_ended"
+            _LOGGER.debug("[%s] Realtime conversation ended: %s", session, err or type(err).__name__)
+            if call.record is not None and call.record.finished is None:
+                self.calls.finish(call.record, reason, str(err) or type(err).__name__, self._call_audio(call))
+        finally:
+            if isinstance(speech, Streamed):
+                speech.cancel()
+        if session.call is call and session.writer is not None and not session.writer.is_closing():
+            await self._hang_up(session, reason)
+
+    async def _realtime_reply(self, session: Session, speech: Answered | Streamed, satellite: Satellite,
+                              capture: realtime.Capture) -> bool:
+        started = False
+        session.reply_id += 1
+        tag = session.reply_id.to_bytes(4, "big")
+        session.reply_drained.clear()
+        session.reply_flushed.clear()
+        loop = asyncio.get_running_loop()
+
+        async def sentences():
+            if isinstance(speech, Streamed):
+                speech.bound(realtime.MAX_REPLY_TEXT)
+                async for sentence in speech.sentences():
+                    yield sentence
+            else:
+                for sentence in sentences_of(speech):
+                    yield sentence
+
+        async def play():
+            nonlocal started
+            cursor = loop.time()
+            voice = satellite.voice
+            converter = None
+            step = session.output_rate * BYTES_PER_SAMPLE // 50
+
+            async def send_pcm(pcm):
+                nonlocal cursor, started
+                if pcm and not started:
+                    started = True
+                    await self._send(session, Message.REPLY_BEGIN, tag)
+                # Small frames keep normal playback lead and the device queue bounded.
+                for offset in range(0, len(pcm), step):
+                    chunk = pcm[offset:offset + step]
+                    await asyncio.sleep(max(0., cursor - loop.time() - .12))
+                    await self._send(session, Message.REPLY_AUDIO, tag + chunk)
+                    cursor = max(cursor, loop.time()) + len(chunk) / (session.output_rate * BYTES_PER_SAMPLE)
+
+            async with asyncio.timeout(60), contextlib.aclosing(realtime.synthesize(
+                self.options.realtime_tts, sentences(), voice.tts_voice, voice.tts_language,
+            )) as pieces:
+                async for pcm, rate in pieces:
+                    if converter is None and rate != session.output_rate:
+                        converter = soxr.ResampleStream(rate, session.output_rate, 1, dtype="int16")
+                    if converter is not None:
+                        pcm = converter.resample_chunk(np.frombuffer(pcm, dtype="<i2")).astype("<i2", copy=False).tobytes()
+                    await send_pcm(pcm)
+                if converter is not None:
+                    pcm = converter.resample_chunk(np.empty(0, dtype=np.int16), last=True).astype("<i2", copy=False).tobytes()
+                    await send_pcm(pcm)
+                if not started:
+                    raise ValueError("Wyoming TTS returned no PCM")
+                await self._send(session, Message.REPLY_END, tag)
+                await asyncio.wait_for(session.reply_drained.wait(), self.options.drain_timeout)
+
+        player = asyncio.create_task(play())
+        onset = asyncio.create_task(capture.onset.wait())
+        try:
+            await asyncio.wait((player, onset), return_when=asyncio.FIRST_COMPLETED)
+            if onset.done():
+                player.cancel()
+                if isinstance(speech, Streamed):
+                    speech.cancel()
+                # No more PCM can be written once the player is cancelled.
+                # Don't delay the abort for Wyoming socket cleanup.
+                if started:
+                    async with asyncio.timeout(realtime.ACK_TIMEOUT):
+                        await self._send(session, Message.REPLY_ABORT, tag)
+                        await session.reply_flushed.wait()
+                return True
+            await player
+            return False
+        except Exception:
+            if started and session.writer is not None:
+                # Once native PCM was admitted, silence is not proven without
+                # tagged drain or flush. Disconnect instead of reusing output.
+                session.writer.transport.abort()
+            raise
+        finally:
+            player.cancel()
+            onset.cancel()
+            await asyncio.gather(player, onset, return_exceptions=True)
+
     def _asks_back(
         self, session: Session, call: Call, decision: Decision, who: people.Speaker, dry_run: bool, outcome: str,
-        speech: Any,
+        speech: Any, spoke: bool,
     ) -> FollowUp | None:
         """What the call's reply asked, to be answered with no wake word
         (voice_incubator/follow_up.py): a command's question before it acts, or
@@ -3586,12 +3834,19 @@ class VoiceIncubatorApp:
         again."""
         if dry_run or not session.device.listen:
             return None
+        asked = call.follow_up
+        agent = decision.asked
+        continuing = (asked.kind == "agent" and asked.from_wake_word if asked is not None
+                      else bool(call.wake_word and call.wake_word != "manual"))
         if outcome == "asked" and decision.choices:
             kind, question = "which", str(speech or "")
         elif outcome == "asked":
             kind, question = "confirm", str(speech or "")
-        elif decision.asked is not None and decision.asked.wants_answer:
-            kind, question = "agent", decision.asked.text
+        elif agent is not None and (agent.wants_answer or (
+            continuing and spoke and isinstance(speech, (Answered, Streamed))
+            and agent.understood and agent.error is None and agent.response_type not in {"action_done", "error"}
+        )):
+            kind, question = "agent", agent.text
         else:
             return None
         if call.follow_up is not None:
@@ -3827,7 +4082,7 @@ class VoiceIncubatorApp:
             if record is not None:
                 record.stage("agent", agent=agent, asked=False, text=decision.transcript)
             return None
-        streamed = Streamed()
+        streamed = Streamed(agent)
         asking = asyncio.ensure_future(self.agent.ask(
             conversation_key(satellite), decision.transcript, satellite.device_id, self.language.code, on_text=streamed.put,
             agent_id=agent,
@@ -4029,14 +4284,15 @@ class VoiceIncubatorApp:
     async def _say(
         self, session: Session, text: str | Streamed, record: CallRecord | None = None, paced: bool = False,
         quiet: bool = False, satellite: Satellite | None = None,
-    ) -> None:
+    ) -> bool:
         """Say ``text`` on the satellite: with Home Assistant's TTS entity
         when it has one (on its media player; without one, its audio played
         over the call), else Piper, a sentence at a time; Piper takes over from
-        a TTS entity that fails. An LLM agent's answer (Streamed) is said a
-        sentence at a time as it comes, by either.
+        a TTS entity that fails. An agent's answer (Streamed) is passed to the
+        speech path a sentence at a time; the TTS path may buffer it.
         ``quiet`` (at night): by Piper, quieter (voice_incubator/night.py).
         ``satellite``: as it says this (voice_for, agent_voice); else as it is.
+        Returns whether it confirmed playback of words (not just a cue).
         What was said is what the satellite says again, asked to repeat it
         (last_said)."""
         satellite = satellite or self.satellite(session.satellite)
@@ -4053,11 +4309,10 @@ class VoiceIncubatorApp:
                 try:
                     await self._quiet(session, close=True)
                     if coming is None:
-                        await self._speak(session, satellite, target, " ".join(pieces), record)
+                        played = await self._speak(session, satellite, target, " ".join(pieces), record)
                         said.extend(pieces)
-                    else:
-                        await self._speak_stream(session, satellite, target, coming, said, record)
-                    return
+                        return played
+                    return await self._speak_stream(session, satellite, target, coming, said, record)
                 except (HassError, ConnectionError, OSError, TimeoutError) as err:
                     # (A streamed answer: Piper says what is still to come.)
                     _LOGGER.warning("[%s] %s could not speak (%s); speaking with Piper", session, tts, err)
@@ -4071,6 +4326,7 @@ class VoiceIncubatorApp:
             # spoken elsewhere.
             started = time.perf_counter()
             timing: dict[str, Any] = {"seconds": 0, "synthesis": 0.0, "first": None}
+            played_words = False
             piper = await self._area_voice(satellite) if not tts and (pieces or coming is not None) else None
 
             async def each() -> AsyncIterator[str]:
@@ -4081,7 +4337,7 @@ class VoiceIncubatorApp:
                         yield piece
 
             async def spoken():
-                nonlocal tts, piper
+                nonlocal tts, piper, played_words
                 async for piece in each():
                     rate = session.output_rate  # made at it: not resampled twice
                     audio = None
@@ -4115,6 +4371,7 @@ class VoiceIncubatorApp:
                         await self._quiet(session, close=False)  # the reply follows the sounds
                     timing["seconds"] += len(audio) * SAMPLE_RATE // rate
                     said.append(piece)
+                    played_words |= bool(audio)
                     yield audio, rate
                 if timing["first"] is None:
                     acknowledge = await self.speech.sound(
@@ -4144,24 +4401,26 @@ class VoiceIncubatorApp:
                 self._last_said[session.satellite] = " ".join(said)
             if streamed is not None:
                 streamed.cancel()  # the call ended before the answer: the agent stops too
+        return played_words and session.drained.is_set()
 
     async def _speak_stream(
         self, session: Session, satellite: Satellite, target: str, coming: AsyncIterator[str], said: list[str],
         record: CallRecord | None,
-    ) -> None:
+    ) -> bool:
         """Say an answer as it comes with Home Assistant's TTS entity on
         ``target``: a TTS stream played there (the integration's
         voice_incubator/tts/stream), its text given a sentence at a time, each
-        added to ``said``. A TTS entity that streams its input says each as
-        it comes; one that doesn't, all of it once it has come. On the
+        added to ``said``. Home Assistant can start playback before the end
+        when the entity accepts incremental text; otherwise it waits. On the
         satellite's own media player, wait until it has said it. With an
         integration from before it streamed speech: ``_speak``, once it has
-        all come."""
+        all come. Return whether the satellite confirmed playback, not whether
+        the TTS stream accepted incremental text."""
         voice = satellite.voice
         assert voice.tts is not None
         first = await anext(coming, None)
         if first is None:
-            return
+            return False
         said.append(first)
         message: dict = {"type": self.hass.command("tts/stream"), "engine_id": voice.tts, "media_player": target, "text": first}
         language = await self.voices.tts_language(voice.tts, voice.tts_language)
@@ -4183,8 +4442,7 @@ class VoiceIncubatorApp:
             if "unknown_command" not in str(err):
                 raise
             said.extend([piece async for piece in coming])
-            await self._speak(session, satellite, target, " ".join(said), record)
-            return
+            return await self._speak(session, satellite, target, " ".join(said), record)
         stream = (result or {}).get("stream")
         heard: dict = {"requested": _seconds(time.perf_counter() - started), "started": None, "ended": None}
         ended = False
@@ -4211,13 +4469,15 @@ class VoiceIncubatorApp:
                 "speech", text=" ".join(said), tts=voice.tts, on=target, voice=voice.tts_voice, streamed=True,
                 streaming_input=(result or {}).get("streaming_input"), pieces=len(said), **heard,
             )
+        return heard["ended"] is not None
 
     async def _speak(
         self, session: Session, satellite: Satellite, target: str, text: str, record: CallRecord | None
-    ) -> None:
+    ) -> bool:
         """Speak with Home Assistant's TTS entity on ``target``. On the
         satellite's own media player, wait until it has said it: the device
-        tells when the announcement starts and ends."""
+        tells when the announcement starts and ends. Return whether both
+        events arrived; playback on a different player is not confirmed."""
         voice = satellite.voice
         assert voice.tts is not None
         data: dict = {"media_player_entity_id": target, "message": text, "cache": True}
@@ -4251,6 +4511,7 @@ class VoiceIncubatorApp:
                                 "start" if heard["started"] is None else "end")
         if record is not None:
             record.stage("speech", text=text, tts=voice.tts, on=target, voice=voice.tts_voice, **heard)
+        return heard["ended"] is not None
 
     # ------------------------------------- Home Assistant's pipelines (Wyoming)
 
@@ -5460,13 +5721,15 @@ class VoiceIncubatorApp:
     async def _hang_up(self, session: Session, reason: str, listen: FollowUp | None = None) -> None:
         """End the call -- and, ``listen``, have the satellite start the one
         that hears the answer to what was asked (voice_incubator/follow_up.py)."""
+        call = session.call
         await self._quiet(session, close=True)  # played out, not cut
-        call, message = session.call, {"reason": reason}
+        if session.call is not call:
+            return  # cancelled or replaced while the sounds played out
+        message = {"reason": reason}
         _cancel_stt(call)
-        if session.call is call:
-            session.call = None
-            self._live_call_ended(session)
-        if listen is not None:
+        session.call = None
+        self._live_call_ended(session)
+        if listen is not None and (listen.deadline is None or time.monotonic() < listen.deadline):
             listen.told = time.monotonic()
             session.follow_up = listen
             message["listen"] = True
@@ -5519,5 +5782,3 @@ def _profile_json(name: str, profile: dict[str, Any]) -> dict[str, Any]:
         "enrolled": profile.get("enrolled", []),
         "wake": wake_summary(profile),
     }
-
-

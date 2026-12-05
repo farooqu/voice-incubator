@@ -15,12 +15,12 @@ Assistant's chat log keeps the whole of it under that id. It is forgotten
 after ``keep_seconds`` (five minutes, the Voice PE's
 ``conversation_timeout``) without an answer from the agent there.
 
-An LLM agent's answer is streamed (the integration's
-``voice_incubator/conversation/stream``): each piece of it goes to ``on_text`` as
-the agent makes it, so it is said a sentence at a time while the rest is
-still coming (``Streamed``). Home Assistant's own agent answers at once
-through conversation/process, as every agent does when the integration is
-from before it streamed.
+The integration's ``voice_incubator/conversation/stream`` delivers the agent's
+assistant text deltas to ``on_text``. When deltas arrive before the answer is
+complete, the satellite can say a sentence while the rest is still coming
+(``Streamed``). The integration can also deliver a whole answer as a single
+late delta. Home Assistant's own agent, and agents on an older integration
+without this command, use ``conversation/process`` for a whole result.
 
 An answer that is Home Assistant's own "I didn't understand" (the default
 agent's ``no_intent_match``) counts as none: the live skill and the Unknown
@@ -107,7 +107,7 @@ class Reply:
     """The agent asked something back (``continue_conversation``)."""
     seconds: float = 0.0
     streamed: bool = False
-    """Its answer came a piece at a time (an LLM's), said as it came."""
+    """Assistant text arrived as a chat-log delta, possibly only at the end."""
     first_seconds: float | None = None
     """When its first piece came."""
     error: str | None = None
@@ -140,16 +140,29 @@ class Streamed:
     """An answer said as it comes: what the agent has made of it so far,
     made into sentences (``sentences``), until ``end``."""
 
-    def __init__(self) -> None:
+    def __init__(self, agent: str | None = None) -> None:
+        self.agent = agent
         self._chunks: asyncio.Queue[str | None] = asyncio.Queue()
+        self._characters = 0
+        self._limit: int | None = None
         self.started = asyncio.Event()
         """Set by its first piece."""
         self.task: asyncio.Task | None = None
         """What asks the agent, cancelled by ``cancel`` (the call ended first)."""
 
     def put(self, text: str) -> None:
+        self._characters += len(text)
+        if self._limit is not None and self._characters > self._limit:
+            self.end()
+            self.cancel()
+            return
         self._chunks.put_nowait(text)
         self.started.set()
+
+    def bound(self, limit: int) -> None:
+        self._limit = limit
+        if self._characters > limit:
+            raise ValueError("Realtime reply exceeded the text limit")
 
     def end(self) -> None:
         self._chunks.put_nowait(None)
@@ -157,6 +170,8 @@ class Streamed:
     async def _pieces(self) -> AsyncIterator[str]:
         while (chunk := await self._chunks.get()) is not None:
             yield chunk
+        if self._limit is not None and self._characters > self._limit:
+            raise ValueError("Realtime reply exceeded the text limit")
 
     def sentences(self) -> AsyncIterator[str]:
         """Its sentences, each as soon as it is whole (read once)."""

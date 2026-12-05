@@ -2224,21 +2224,10 @@ command fallback -- a question still gets an answer:
    speaking -- theirs, else the home's (`VoiceIncubatorApp.agent_for`); one
    typed in Try is the picked person's, else the only person's. Each is kept for
    `agent_keep_minutes` (5, the Voice PE's
-   `conversation_timeout`) after the agent's last answer there. An LLM's
-   answer is streamed through the integration
-   (`voice_incubator/conversation/stream`: the agent asked in a chat log opened
-   with a delta listener, as Assist's pipeline asks it, so the log keeps the
-   turn), and said a sentence at a time as it comes (`agent.Streamed`,
-   `tts.stream_sentences`): by Piper, or by a TTS entity through a TTS
-   stream played on the satellite (`voice_incubator/tts/stream`, its text given a
-   sentence at a time). Home Assistant's own agent, and every agent with an
-   integration from before it streamed, through `conversation/process`
-   (`device_id` from Home Assistant 2026.10). An answer that is Home
-   Assistant's `no_intent_match` counts as none. A dry run never asks it: an
-   agent can act. When it asks something back (`continue_conversation`),
-   the satellite listens for the answer without the wake word, and the
-   answer goes to it as said (`voice_incubator/follow_up.py`) -- the same
-   agent, whatever the person's is then. Its answers --
+   `conversation_timeout`) after the agent's last answer there. The native
+   satellite can [listen again after the reply](#native-satellite-conversations).
+   An answer that is Home Assistant's `no_intent_match` counts as none.
+   A dry run never asks it: an agent can act. Its answers --
    an `agent.Answered` or `Streamed` -- are said in its own voice when it
    has one (`agent_voice`: `tts: builtin` with a Piper `voice` and
    `speaker`, else a TTS entity with `tts_language` and `tts_voice`;
@@ -2246,6 +2235,111 @@ command fallback -- a question still gets an answer:
    own when they picked one (`people.json` `agent_voice`). This replaced a small question LLM (Granite 4.0 350M or
    Gemma 3 1B in llama.cpp, for what read as a question); the benchmark
    numbers below are from then.
+
+### Native satellite conversations
+
+With `--realtime-tts tcp://HOST:PORT` (or `VI_REALTIME_TTS`), a native
+satellite enters **same-call realtime** at the existing unmatched wake-word
+agent handoff when it advertises `aec` and `reply_abort` in `HELLO`, VI sees
+recent in-call AEC audio, a compatible HA STT entity is selected, and the
+configured TTS server's `Describe` advertises an installed streaming TTS
+program. No per-satellite switch is needed. Night mode, an explicitly
+different playback target, and a missing or unavailable route at entry keep
+the existing flow. Command matching, execution and local clarification do
+not use the realtime path or probe these backends.
+
+VI listens to the same echo-cancelled capture already sent by Biscuit. VAD
+and bounded pre-roll detect speech onset; VI aborts the old reply but
+keeps its call and captures the rest of the new utterance. The existing HA
+STT endpoint returns final text, and only the selected agent receives it.
+Where there is enrolled-speaker evidence, the existing conservative gate
+can skip an off-speaker candidate before dispatch. It does not undo an
+interruption or isolate overlapping voices. The usual no-speech and utterance
+limits apply; the satellite can still end an inactive call with its watchdog.
+
+VI sends incremental text to the Wyoming TTS server and paces its mono
+PCM16 over the native link. The endpoint must support standard Wyoming
+streaming synthesis and the configured reply voice/language; the HA agent
+can provide early text or a full answer. VI cancels the local producer and
+HA subscription when interrupted but does not wait for remote compute to
+stop. The next turn stays with the same agent; if the interrupted turn never
+returned a conversation ID, VI can only reuse the last ID it already has.
+Neither cancellation nor the explicit Stop path undoes device actions.
+
+#### Native reply extension
+
+Every reply frame starts with a nonzero 32-bit unsigned big-endian ID. IDs
+increase on one connection. `REPLY_BEGIN` (`0x16`) opens the reply;
+`REPLY_AUDIO` (`0x17`) appends PCM16 at the negotiated output rate after the
+ID. `REPLY_END` (`0x18`) requests normal playback drain, acknowledged by
+`REPLY_DRAINED` (`0x0D`). `REPLY_ABORT` (`0x19`) invalidates queued and
+in-flight output for that reply even if its end was already sent. The
+satellite replies with `REPLY_FLUSHED` (`0x0E`) only after playback purge.
+Control and acknowledgment payloads contain only the ID. Replies are
+serialized on a call; old IDs or untagged drains cannot complete the
+current reply. No flush acknowledgment within two seconds closes the
+connection rather than admitting a new reply. Explicit Stop and mute end
+the call independently. There is no extension to the Wyoming protocol.
+
+#### Existing turn-based flow
+
+A new wake-word call starts with the usual command matcher, skills, and
+fallbacks. Only an eligible transcript not handled locally goes to the
+configured Home Assistant conversation agent. The satellite must advertise
+`listen` in `HELLO`, be unmuted, and confirm playback to open its microphone
+after an ordinary spoken agent reply. Silent, failed, and action-only replies
+do not gain this automatic follow-up. Confirmation is `PLAYBACK_DRAINED` for
+audio sent over the native connection, or the `announcing` and `announced`
+events from the satellite's own Home Assistant media player. A separate `speak_on`
+target does not confirm its playback to the satellite, so it does not trigger
+this new continuation. Existing explicit agent questions and local
+confirmation and choice keep their prior behavior. If the selected TTS path
+raises an error, the existing Piper fallback can say what's still to come
+over the native connection.
+
+Wake-free turns go to the same agent rather than executing a local command.
+The app reuses a conversation ID if the agent returns one, subject to the
+existing retention setting. No speech, an end phrase, or native cancellation
+ends wake-free listening. The button cancels; the playback stop word does
+so on firmware advertising `stop_word`. Cancellation does not undo actions
+already taken. If the starting speaker was identified by an enrolled voice,
+the app can skip a clearly off-speaker candidate before sending it to the
+agent, without extending the listening deadline. It does not isolate voices
+or remove PCM already uploaded to STT.
+
+No particular model or streaming provider is required for turn-based calls.
+The app uses Home Assistant entities, including Wyoming providers added to Home Assistant;
+this does not change the app's own Wyoming endpoints. Capture and playback
+are separate turns: the agent gets a completed transcript, and the mic
+reopens only after playback. The optimizations below can overlap work within
+a turn; they do not make it full duplex or allow arbitrary speech barge-in.
+
+| Stage | Required for the turn | Optional streaming and buffered paths |
+| --- | --- | --- |
+| Speech to text | The built-in recognizer can supply the words. An external entity must accept the selected language and 16 kHz, 16-bit mono PCM (the `wav`/`pcm` metadata on `/api/stt/<entity>`) and return a final transcript. | **Always, as you speak** uploads audio chunks during capture; **When needed** sends a complete capture only when text is needed. A failed upload can be retried with the complete capture; built-in TDT stands in on failure or empty text. The Home Assistant Wyoming adapter forwards `audio-chunk` and consumes a final `transcript`; Voice Incubator does not receive partial transcripts on this path. The backend can still defer recognition until the end. Changing the STT setting is not necessary for follow-ups. In particular, **Always** can wait for final STT to resolve a conflicting grammar match; neither setting makes a recognized command wait for the conversation agent. |
+| Conversation agent | A Home Assistant agent selected for the speaker or home that can handle the turn's completed text and return a spoken reply. Neither an LLM nor `continue_conversation` is required for an ordinary reply to reopen. | The companion integration's `voice_incubator/conversation/stream` can deliver assistant chat-log deltas; early text lets the app start speaking complete sentences before the final result. An agent can instead supply all the text at the end, even through that subscription. Home Assistant's built-in agent, or an older integration without the command, uses `conversation/process`. Unsubscribing from the companion stream cancels its Home Assistant task; this does not guarantee cancellation at a remote provider. |
+| Text to speech | Built-in Piper or a Home Assistant TTS entity that can speak the reply in the selected language/voice. The playback route must confirm completion as described above for ordinary wake-free continuation. | On the satellite's own HA player, the companion integration's `voice_incubator/tts/stream` accepts sentences as they arrive. For Wyoming, HA enables incremental text input when the provider advertises `supports_synthesize_streaming` and uses the Wyoming synthesis stream for input and audio output. Otherwise the integration waits for the whole text before starting the announcement; an older integration uses whole-text `tts.speak`. Without a media player, the app downloads and decodes each sentence's complete TTS response before sending PCM over the native connection, even if the HA proxy could stream bytes. Piper also synthesizes by sentence. These sentence-at-a-time paths can overlap with later agent text, but they do not play audio as a sentence is synthesized. |
+
+**What can be detected.** `HELLO` advertises `listen` and `stop_word`.
+Home Assistant's STT/TTS engine and conversation-agent lists expose entities
+and languages, not streaming guarantees. `GET /api/stt/<entity>` additionally
+reports accepted audio formats, not when the provider starts decoding. The
+Wyoming ASR `supports_transcript_streaming` flag describes partial transcript
+support, not incremental processing speed, and is not surfaced through this
+STT path. The companion TTS command reports `streaming_input` for the stream
+it just opened; this is a runtime capability, not proof the player received
+early audio. The agent's first text delta is observed at runtime, but a
+whole reply can arrive as a delta at the end. Session traces record what
+was observed (STT upload and final result, first agent text, TTS stream flag
+and playback where acknowledged); compare timings on the actual satellite
+to verify that work overlapped. There is no reliable all-providers streaming
+check at setup time. These observations do not gate the turn-based flow.
+
+See the Home Assistant Wyoming adapters for [STT](https://github.com/home-assistant/core/blob/dev/homeassistant/components/wyoming/stt.py)
+and [TTS](https://github.com/home-assistant/core/blob/dev/homeassistant/components/wyoming/tts.py),
+and the [Voice Incubator integration's stream handlers](https://github.com/OHF-Voice/integration-voice-incubator/blob/main/custom_components/voice_incubator/streams.py).
+
+### Skill recognition and measurements
 
 Each gets the question normalized first (`skills/common.py` `normalize`):
 what a typed question, or a speech-to-text that formats what it hears (Home
