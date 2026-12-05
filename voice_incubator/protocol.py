@@ -76,6 +76,9 @@ class Message(IntEnum):
     """The second capture outside a call, while monitored: what speakers are
     enrolled on. Firmware that sends it says ``"monitor_aec": true`` in HELLO."""
 
+    REPLY_DRAINED = 0x0D
+    REPLY_FLUSHED = 0x0E
+
     """App to device."""
     AUDIO_OUT = 0x10
     AUDIO_OUT_END = 0x11
@@ -109,6 +112,12 @@ class Message(IntEnum):
     """{"output_sample_rate": 48000}: AUDIO_OUT at this rate from now on, for
     this connection -- one of HELLO's ``output_sample_rates`` (protocol 3).
     Sent once, after HELLO and before any audio; without it, 16 kHz."""
+    # Each reply frame starts with its nonzero uint32 big-endian generation.
+    # REPLY_AUDIO appends PCM16; all other reply frames carry just the ID.
+    REPLY_BEGIN = 0x16
+    REPLY_AUDIO = 0x17
+    REPLY_END = 0x18
+    REPLY_ABORT = 0x19
     MODEL_START = 0x20
     """A model's header; its blob follows (MODEL_DATA), then MODEL_END.
     Firmware that runs "stop" only while it arms it (a reply, a ringing
@@ -152,6 +161,7 @@ class Hello:
     early_transcript: bool = False
     reply_chunks: bool = False
     timer_names: bool = False
+    reply_abort: bool = False
 
     @classmethod
     def parse(cls, info: dict[str, Any]) -> Hello:
@@ -183,6 +193,7 @@ class Hello:
             early_transcript=info.get("early_transcript") is True,
             reply_chunks=info.get("reply_chunks") is True,
             timer_names=info.get("timer_names") is True,
+            reply_abort=info.get("reply_abort") is True,
         )
 
 

@@ -18,11 +18,12 @@ WAIT_SECONDS later (muted) is asked nothing more; a wake word meanwhile
 starts over.
 
 An answer to the agent goes to it as said, in the area's conversation, even
-one that sounds like a command: it asked. Only an answer that ``ends`` the
-conversation -- "cancel", "never mind", "no thanks" (the language's
-``ANSWER_ENDS``), or the Never mind command -- goes nowhere. The agent may ask
-again, as often as it likes: the speaker gets out by ending it, or by saying
-nothing.
+one that sounds like a command. After a wake-word call hands off to an agent,
+ordinary spoken replies also open the microphone again after playback. An
+answer that ``ends`` the conversation -- "cancel", "never mind", "no thanks"
+(the language's ``ANSWER_ENDS``), or the Never mind command -- goes nowhere.
+The speaker can also stop or say nothing. A clearly different voice can be
+skipped without extending the window for the original speaker to reply.
 
 A command's question is answered yes or no (``yes_or_no``): by its words
 first -- one of the language's ``ANSWER_YES`` and none of its ``ANSWER_NO``,
@@ -107,10 +108,18 @@ class FollowUp:
     choices: list[dict[str, Any]] | None = None
     """What ``which`` chooses among (``id``, ``label``), in the order said;
     the command it runs on the one chosen is ``decision``."""
+    deadline: float | None = None
+    """The original listening limit carried across skipped agent turns."""
+
+    @property
+    def from_wake_word(self) -> bool:
+        word = (self.wake_word or {}).get("id")
+        return bool(word and word != "manual")
 
     def stale(self, now: float | None = None) -> bool:
         """Its call didn't start in time: nobody is answering."""
-        return (time.monotonic() if now is None else now) - self.told > WAIT_SECONDS
+        now = time.monotonic() if now is None else now
+        return now - self.told > WAIT_SECONDS or (self.deadline is not None and now >= self.deadline)
 
     def to_json(self) -> dict[str, Any]:
         return {
