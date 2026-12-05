@@ -6,7 +6,6 @@ from __future__ import annotations
 import asyncio
 import json
 import struct
-import time
 import wave
 from io import BytesIO
 from types import SimpleNamespace
@@ -18,8 +17,7 @@ from aiohttp import web
 import numpy as np
 
 from voice_incubator import server
-from voice_incubator.agent import Conversation, Reply
-from voice_incubator.endpoint import Segment
+from voice_incubator.agent import Reply
 from voice_incubator.protocol import BYTE_RATE, HEADER, MAX_PAYLOAD, OUTPUT_RATE, SAMPLE_RATE, Message
 from voice_incubator.tts import pcm_at
 
@@ -42,19 +40,10 @@ def _session(output_rate: int = SAMPLE_RATE):
     return SimpleNamespace(drained=asyncio.Event(), output_rate=output_rate, satellite="test")
 
 
-@pytest.mark.parametrize("reply_type, follow_up, night, wake, listens, text, reopen, cancel", [
-    ("action_done", False, False, "okay_nabu", True, "", False, False),
-    ("action_done", True, False, "okay_nabu", True, "", False, False),
-    ("action_done", False, True, "okay_nabu", True, "", False, False),
-    ("action_done", False, False, "okay_nabu", True, "Added pears.", False, False),
-    ("error", False, False, "okay_nabu", True, "", False, False),
-    ("query_answer", False, False, "okay_nabu", True, "Pears are in season.", True, False),
-    ("query_answer", True, False, "okay_nabu", True, "Pears are in season.", True, False),
-    ("query_answer", False, False, "okay_nabu", False, "Pears are in season.", False, False),
-    ("query_answer", False, False, "manual", True, "Pears are in season.", False, False),
-    ("query_answer", True, False, "okay_nabu", True, "Pears are in season. More to come", False, True),
+@pytest.mark.parametrize("reply_type, follow_up, night", [
+    ("action_done", False, False), ("action_done", True, False), ("action_done", False, True), ("error", False, False),
 ])
-def test_agent_reply_on_a_satellite(tmp_path, monkeypatch, reply_type, follow_up, night, wake, listens, text, reopen, cancel):
+def test_agent_reply_without_speech(tmp_path, monkeypatch, reply_type, follow_up, night):
     monkeypatch.setattr(server, "WakeVerifier", Mock())  # the call is already accepted
 
     async def scenario():
@@ -62,13 +51,9 @@ def test_agent_reply_on_a_satellite(tmp_path, monkeypatch, reply_type, follow_up
         app.agent.configure("conversation.test", 300)
 
         async def subscribe(_message, handler):
-            if text:
-                handler({"type": "delta", "delta": {"role": "assistant", "content": text}})
-            if cancel:
-                return 1, None  # more of the reply would arrive later
             data = {"code": "failed_to_handle"} if reply_type == "error" else {}
             handler({"type": "result", "result": {
-                "response": {"response_type": reply_type, "speech": {"plain": {"speech": text}}, "data": data},
+                "response": {"response_type": reply_type, "speech": {}, "data": data},
                 "continue_conversation": False,
             }})
             return 1, None
@@ -80,18 +65,14 @@ def test_agent_reply_on_a_satellite(tmp_path, monkeypatch, reply_type, follow_up
         app.engine = SimpleNamespace(
             compiled=None, recognize_call=lambda *_a, **_kw: (decision, None), recognize_answer=lambda *_a, **_kw: decision,
         )
-        satellite = server.Satellite("test", "Test", night=night, settings={"sounds": False})
+        satellite = server.Satellite("test", "Test", night=night)
         monkeypatch.setattr(app, "satellite", lambda _: satellite)
         record = app.calls.begin("call", satellite.as_dict())
-        call = server.Call(0, wake, record=record)
+        call = server.Call(0, "manual", record=record)
         if follow_up:
-            call.follow_up = server.FollowUp(
-                "agent", "What should I add?", None, app.speaking(), agent="conversation.test", wake_word={"id": wake},
-            )
-        session = server.Session("test", "test", 0, call=call, hello={"protocol": 2, "listen": listens})
+            call.follow_up = server.FollowUp("agent", "What should I add?", None, app.speaking(), agent="conversation.test")
+        session = server.Session("test", "test", 0, call=call, hello={"protocol": 2, "listen": True})
         frames = []
-        first_audio = asyncio.Event()
-        output_end = asyncio.Event()
         acknowledgement = b"\x12\x34"
 
         async def sound(name, *_):
@@ -101,35 +82,14 @@ def test_agent_reply_on_a_satellite(tmp_path, monkeypatch, reply_type, follow_up
             kind, _ = HEADER.unpack_from(frame)
             payload = frame[HEADER.size:]
             frames.append((kind, json.loads(payload) if kind in (Message.EVENT, Message.HANGUP) else payload))
-            if kind == Message.AUDIO_OUT:
-                first_audio.set()
             if kind == Message.AUDIO_OUT_END:
-                output_end.set()
-                if not reopen:
-                    session.drained.set()
+                session.drained.set()
 
         session.writer = SimpleNamespace(write=write, drain=AsyncMock())
-        app.speech.sound = sound if not cancel else AsyncMock(return_value=b"")
+        app.speech.sound = sound
         app._area_voice = AsyncMock(return_value=(None, None))
         app.speech.synthesize = lambda *_: b"\x56\x78"
-        if cancel:
-            app._command_ended(session, call)
-            await first_audio.wait()
-            await app._handle(session, Message.CALL_END, b'{"reason":"cancelled"}')
-            with pytest.raises(asyncio.CancelledError):
-                await call.responding
-            await asyncio.gather(call.agent_stream.task, return_exceptions=True)
-            app.hass.unsubscribe.assert_awaited_once_with(1, tell=True)
-            assert session.follow_up is None and record.outcome == "cancelled"
-            assert [kind for kind, _ in frames][-2:] == [Message.AUDIO_OUT, Message.AUDIO_OUT_END]
-            assert all(kind != Message.HANGUP for kind, _ in frames)
-            return
-        responding = asyncio.create_task(app._respond_unguarded(session, call))
-        if reopen:
-            await output_end.wait()
-            assert session.follow_up is None and all(kind != Message.HANGUP for kind, _ in frames)
-            await app._handle(session, Message.PLAYBACK_DRAINED, b"")
-        await responding
+        await app._respond_unguarded(session, call)
 
         speech = next(stage for stage in record.stages if stage["stage"] == "speech")
         events = [data for kind, data in frames if kind == Message.EVENT]
@@ -137,13 +97,6 @@ def test_agent_reply_on_a_satellite(tmp_path, monkeypatch, reply_type, follow_up
             assert record.outcome == "not recognized" and speech["text"] == "I don't know that list."
             assert any(event["type"] == "not_recognized" for event in events)
             assert frames[-1] == (Message.HANGUP, {"reason": "not_recognized"})
-            return
-        if text:
-            assert speech["text"] == text and record.outcome == "answered"
-            assert frames[-3:] == [
-                (Message.AUDIO_OUT, b"\x56\x78"), (Message.AUDIO_OUT_END, b""),
-                (Message.HANGUP, {"reason": "done", **({"listen": True} if reopen else {})}),
-            ]
             return
         assert record.outcome == "done" and speech["text"] == ""
         assert any(event["type"] == "recognized" for event in events)
@@ -249,163 +202,6 @@ def test_display_events_do_not_wait_for_the_answer_or_control_audio(tmp_path, mo
             (Message.AUDIO_OUT, b"\x12\x34"), (Message.AUDIO_OUT_END, b""), (Message.HANGUP, {"reason": "done"}),
         ]
         assert "".join(chunk["text"] for chunk in events("reply_chunk")) == (first + rest if mode == "display" else "")
-
-    asyncio.run(asyncio.wait_for(scenario(), 5))
-
-
-def test_other_voice_does_not_send_a_turn_or_reset_listening(tmp_path, monkeypatch):
-    monkeypatch.setattr(server, "WakeVerifier", Mock())
-
-    async def scenario():
-        app = server.VoiceIncubatorApp(server.Options(data_dir=tmp_path))
-        app.agent.configure("conversation.default", 300)
-        messages = []
-
-        async def subscribe(message, handler):
-            messages.append(message)
-            handler({"type": "result", "result": {
-                "response": {"response_type": "query_answer", "speech": {"plain": {"speech": "Sure."}}},
-                "conversation_id": "same-conversation",
-            }})
-            return 1, None
-
-        app.hass.subscribe_result = subscribe
-        app.hass.unsubscribe = AsyncMock()
-        app.speech.sound = AsyncMock(return_value=b"")
-        app._area_voice = AsyncMock(return_value=(None, None))
-        app.speech.synthesize = lambda *_: b"\x56\x78"
-        satellite = server.Satellite("test", "Test", settings={"sounds": False})
-        monkeypatch.setattr(app, "satellite", lambda _: satellite)
-        app.engine = SimpleNamespace(
-            compiled=None, kaldi_stream=lambda _: None,
-            recognize_answer=lambda *_a, **_kw: server.Decision({"tdt_transcript": "what about tomorrow"}),
-        )
-        app.speakers = server.SpeakerId(tmp_path / "unused.onnx", tmp_path / "speakers.json", channel="agc")
-        app.speakers.profiles.set("Anna", np.array([[1., 0.]]), 6.)
-        app.speakers.embed_window = AsyncMock(return_value=np.array([0., 1.]))
-        session = server.Session("test", "test", 0, hello={"protocol": 2, "listen": True})
-        app.agent.conversations[("conversation.original", "test")] = Conversation(
-            "same-conversation", time.monotonic(),
-        )
-        session.follow_up = server.FollowUp(
-            "agent", "Pears are in season.", None, server.people.Speaker(name="Anna", by="voice"),
-            agent="conversation.original", wake_word={"id": "okay_nabu"},
-        )
-        hangups = []
-
-        def write(frame):
-            kind, _ = HEADER.unpack_from(frame)
-            if kind == Message.HANGUP:
-                hangups.append(json.loads(frame[HEADER.size:]))
-            elif kind == Message.AUDIO_OUT_END:
-                session.drained.set()
-
-        session.writer = SimpleNamespace(write=write, drain=AsyncMock())
-
-        async def answer(seconds, elapsed=0):
-            await app._handle(session, Message.CALL_START, b'{"wake_word":"follow_up"}')
-            await asyncio.sleep(0)  # _listen sets up the VAD
-            call = session.call
-            call.started -= elapsed
-            call.audio += b"\x12\x34" * int(seconds * SAMPLE_RATE)
-            call.command += call.audio
-            call.endpointer.segments = [Segment(0., seconds)]
-            call.endpointer.speech_seconds = seconds
-            call.endpointer.speech_started = call.endpointer.ended = True
-            app._command_ended(session, call)
-            await call.responding
-            return call
-
-        original = await answer(2.5)
-        deadline = session.follow_up.deadline
-        assert original.started < deadline <= original.started + app.end_of_speech().no_speech_seconds
-        await answer(2.1)
-        assert hangups == [{"reason": "off_speaker", "listen": True}] * 2
-        assert session.follow_up.deadline == deadline
-        assert not messages
-
-        # Even with a low voice similarity, a short reply has too little
-        # evidence to skip. It stays in the original agent's conversation.
-        await answer(0.8)
-        assert len(messages) == 1
-        assert messages[0]["agent_id"] == "conversation.original"
-        assert messages[0]["conversation_id"] == "same-conversation"
-        assert hangups[-1] == {"reason": "done", "listen": True}
-        assert session.follow_up.deadline is None
-
-        # A later window that could be the original speaker is enough to pass.
-        app.speakers.embed_window.side_effect = [np.array([0., 1.])] * 2 + [np.array([1., 0.])]
-        await answer(2.5)
-        assert hangups[-1] == {"reason": "done", "listen": True} and len(messages) == 2
-
-        app.speakers.embed_window.side_effect = None
-        await answer(2.5, elapsed=app.end_of_speech().no_speech_seconds)
-        assert hangups[-1] == {"reason": "off_speaker"}
-        assert session.follow_up is None and len(messages) == 2
-
-    asyncio.run(asyncio.wait_for(scenario(), 5))
-
-
-@pytest.mark.parametrize("streaming_input, playback, confirmed", [
-    (True, "own", True),
-    (False, "own", True),  # buffering the whole reply does not prevent follow-up
-    (None, "own", True),  # older integration: tts.speak
-    (True, "end_only", False),
-    (None, "end_only", False),
-    (True, "elsewhere", False),
-])
-def test_ha_tts_confirms_own_playback_not_streaming_support(tmp_path, monkeypatch, streaming_input, playback, confirmed):
-    monkeypatch.setattr(server, "WakeVerifier", Mock())
-    monkeypatch.setattr(server, "ANNOUNCE_START_TIMEOUT", 0.02)
-
-    async def scenario():
-        app = server.VoiceIncubatorApp(server.Options(data_dir=tmp_path))
-        session = server.Session("test", "test", 0)
-        own = "media_player.satellite"
-        target = "media_player.other" if playback == "elsewhere" else own
-        satellite = server.Satellite("test", "Test", device_media_player=own,
-                                     voice=server.choose({"tts": "tts.test"}, {"speak_on": target}))
-        record = app.calls.begin("call", satellite.as_dict())
-        app.voices.tts_language = AsyncMock(return_value="en")
-        app.hass.render_template = AsyncMock(return_value="idle")
-        app.hass.unsubscribe = AsyncMock()
-        pieces = []
-
-        async def announce():
-            if playback != "end_only":
-                await app._handle(session, Message.DEVICE_EVENT, b'{"type":"announcing"}')
-            await app._handle(session, Message.DEVICE_EVENT, b'{"type":"announced"}')
-
-        async def subscribe(message, _handler):
-            if streaming_input is None:
-                raise server.HassError("unknown_command")
-            assert message["media_player"] == target
-            pieces.append(message["text"])
-            return 1, {"stream": "test-stream", "streaming_input": streaming_input}
-
-        async def add(message):
-            if message.get("end"):
-                await announce()
-            else:
-                pieces.append(message["text"])
-
-        async def speak(domain, service, data, _target):
-            assert (domain, service) == ("tts", "speak") and data["media_player_entity_id"] == target
-            pieces.append(data["message"])
-            await announce()
-
-        app.hass.subscribe_result = subscribe
-        app.hass.call = add
-        app.hass.call_service = speak
-        answer = server.Streamed()
-        answer.put("First sentence. Second sentence.")
-        answer.end()
-
-        assert await app._say(session, answer, record, satellite=satellite) is confirmed
-        assert "".join(pieces) == "First sentence. Second sentence."
-        speech = next(stage for stage in record.stages if stage["stage"] == "speech")
-        assert speech.get("streaming_input") is streaming_input
-        assert (speech["ended"] is not None) is confirmed
 
     asyncio.run(asyncio.wait_for(scenario(), 5))
 

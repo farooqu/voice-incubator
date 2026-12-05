@@ -104,27 +104,6 @@ With Home Assistant Cloud signed in, the app uses its speech-to-text and its
 voice for every satellite, until you choose another -- or the app's own
 models -- in Settings.
 
-### Conversation on Voice Incubator satellites
-
-Choose a **Conversation agent** in Settings or on the People page. Start
-with a wake word: commands still run locally first. When a turn falls
-through to the agent, a satellite that supports follow-ups listens again
-after it confirms that a spoken reply has finished. Follow-up turns go to
-the same agent. Say an end phrase such as “no thanks,” stop the reply, or
-let the listening window expire to end the conversation.
-
-For **same-call interruption**, configure a streaming Wyoming TTS server with
-`--realtime-tts tcp://HOST:PORT` (or `VI_REALTIME_TTS`) and select a compatible
-Home Assistant STT entity. Use a trusted network. Satellites that negotiate
-echo-cancelled capture and reply-only abort automatically use this path for
-agent replies. Speak over the reply to interrupt it and continue the same
-conversation. Explicit Stop or mute still ends the call.
-
-Without those capabilities, the microphone reopens only after playback, as
-before. The built-in speech models and compatible HA STT/TTS entities still
-work on that path. See [native satellite conversations](DESIGN.md#native-satellite-conversations)
-for backend requirements and protocol details.
-
 ### Standalone
 
 Without Home Assistant's app store, it runs as a container:

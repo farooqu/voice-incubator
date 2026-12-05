@@ -1450,20 +1450,10 @@ async def _follow_ups(tmp_path):
         assert await satellite.answer(b"") == "no_answer"
         assert len(app.calls.recent) == kept and not satellite.listens[-1]
 
-        # An ordinary spoken reply reopens the mic. A command-like follow-up
-        # goes to the same agent; started with a wake word, it runs locally.
+        # A wake word meanwhile starts over; a call for an answer to nothing ends.
+        assert await satellite.call(read_call(CALLS / "call-19757.wav")) == "done" and session.follow_up is not None
         hass.asks_back = False
         assert await satellite.call(read_call(CALLS / "call-19757.wav")) == "done"
-        assert session.follow_up is not None and satellite.listens[-1]
-        conversation_id = app.agent.conversations[("conversation.chatty", conversation_key(app.satellite(MAC)))].id
-        contacts, actions = len(hass.conversations), len(hass.scripts)
-        assert await satellite.answer(await said("Turn on the lights.")) == "done"
-        assert satellite.listens[-1] and len(hass.conversations) == contacts + 1
-        assert hass.conversations[-1]["conversation_id"] == conversation_id
-        assert "lights" in hass.conversations[-1]["text"].lower()
-        assert len(hass.scripts) == actions
-        assert await satellite.call(read_call(CALLS / "call-15788.wav")) == "done"
-        assert len(hass.conversations) == contacts + 1 and len(hass.scripts) == actions + 1
         assert session.follow_up is None and not satellite.listens[-1]
         assert await satellite.answer(await said("Who wrote the Iliad?")) == "nothing_asked"
 

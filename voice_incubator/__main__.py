@@ -72,10 +72,6 @@ async def main() -> None:
         "--wyoming-host", help="address it listens on (default 127.0.0.1, or every one as an app)"
     )
     parser.add_argument(
-        "--realtime-tts", default=os.environ.get("VI_REALTIME_TTS"), metavar="tcp://HOST:PORT",
-        help="streaming Wyoming TTS for capable native satellites' conversational replies",
-    )
-    parser.add_argument(
         "--language", default="en",
         help="what it hears and says: one of voice_incubator/languages (default en; as an app, its language option)",
     )
@@ -253,7 +249,6 @@ async def main() -> None:
             port=args.port,
             **hass,
             wyoming_port=args.wyoming_port,
-            realtime_tts=args.realtime_tts,
             language=args.language,
             silence_seconds=args.silence,
             max_command_seconds=args.max_command,
