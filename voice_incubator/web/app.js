@@ -451,8 +451,16 @@ async function areaLabels() {
   return Object.fromEntries(state.catalog.area.map((a) => [a.id, a.name]));
 }
 
+function satelliteLabel(s) {
+  if (!s.area_name) return s.name;
+  // Match whole words, ignoring case and separators: Kitchenette isn't Kitchen.
+  const words = (text) => (text.normalize().toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) || []).join(" ");
+  const area = words(s.area_name);
+  return area && ` ${words(s.name || "")} `.includes(` ${area} `) ? s.name : `${s.name} · ${s.area_name}`;
+}
+
 function satelliteLabels() {
-  return Object.fromEntries(state.satellites.map((s) => [s.key, s.name]));
+  return Object.fromEntries(state.satellites.map((s) => [s.key, satelliteLabel(s)]));
 }
 
 // ---------------------------------------------------------------- commands
@@ -2529,6 +2537,7 @@ async function pageSatellite(key, opened) {
   const iconBox = iconChooser(s.icon, "mdi:speaker", SATELLITE_ICONS, (name) => { chosenIcon = name; });
   const name = h("input", { type: "text", value: s.name });
   const area = h("select", {}, h("option", { value: "" }, "No area"), ...Object.entries(areas).map(([id, text]) => h("option", { value: id, selected: s.area === id }, text)));
+  const initialArea = area.value;
   const own = s.voice || {};
   const used = s.voice_used || {};
   const stt = voiceSelect("stt", voices.stt, own.stt, label(settings.stt));
@@ -2564,7 +2573,9 @@ async function pageSatellite(key, opened) {
   const save = async () => {
     try {
       await api("PUT", `satellites/${s.key}`, {
-        name: name.value, area: area.value || null, icon: chosenIcon, media_player: player.value || null,
+        ...(name.value.trim() !== s.name ? { name: name.value } : {}),
+        ...(area.value !== initialArea ? { area: area.value || null } : {}),
+        icon: chosenIcon, media_player: player.value || null,
         stt: stt.value || null, tts: tts.value || null, tts_voice: voice.value || null, speak_on: speakOn.value || null,
         stt_language: languageValue(sttLanguage, true), tts_language: languageValue(ttsLanguage, true),
         stt_audio: sttAudio.value || null, stt_always: sttRunsValue(sttRuns),
@@ -2617,7 +2628,7 @@ async function pageSatellite(key, opened) {
       h("h2", {}, "Settings"),
       h("div", { class: "row", style: "align-items:flex-start" },
         field("Icon", iconBox),
-        h("div", { class: "row grow" }, field("Name", name),
+        h("div", { class: "row grow" }, field("Name", name, s.device_id ? "Changes also update the device name in Home Assistant. Clear to use the default name." : null),
           field("Area", area, "What “the lights” means here. With the Voice Incubator integration, it is the area of its device in Home Assistant, and can be changed in either place."))),
       h("div", { class: "settings-groups" }, ...groups),
       h("div", { class: "row" }, h("button", { class: "primary", onclick: save }, "Save")),
@@ -4063,7 +4074,7 @@ async function pageWakeWords(query) {
   const homePicker = picker(home, "Add a home wake word", "Use app default");
   const satRows = sats.map((s) => {
     const own = [...(s.wake_words || [])];
-    return { s, own, box: picker(own, `Add a wake word to ${s.name}`, "Use home wake words") };
+    return { s, own, box: picker(own, `Add a wake word to ${satelliteLabel(s)}`, "Use home wake words") };
   });
 
   // Built-in words, the ones in use or changed, and custom ones that match
@@ -4085,7 +4096,7 @@ async function pageWakeWords(query) {
             word.verified ? `verified, ${word.verifier.confusables.length} confusables` : "not verified",
             `cutoff ${num(word.cutoff)}`,
             word.trained && Object.keys(word.trained.recordings || {}).length ? `trained with ${recordingsText(word.trained.recordings)}` : null,
-            users.length ? `on ${users.map((s) => s.name).join(", ")}` : null,
+            users.length ? `on ${users.map(satelliteLabel).join(", ")}` : null,
           ].filter(Boolean).join(" · "))),
         preferred.includes(word.id) ? h("span", { class: "badge accent" }, "preferred") : null,
         Object.keys(word.tuning || {}).length ? h("span", { class: "badge" }, "changed") : null,
@@ -4126,7 +4137,7 @@ async function pageWakeWords(query) {
     sats.length ? h("div", { class: "panel" },
       h("h2", {}, "Satellites"),
       h("div", { class: "kv wake-satellites" }, satRows.flatMap(({ s, box }) => [
-        h("div", {}, s.name, s.connected ? null : h("span", { class: "muted small" }, " (offline)")),
+        h("div", {}, satelliteLabel(s), s.connected ? null : h("span", { class: "muted small" }, " (offline)")),
         h("div", { class: "row" }, box,
           s.connected && (s.wake_words_need_firmware || []).length ? h("span", { class: "badge bad" }, `${wakeWordNames(wake, s.wake_words_need_firmware)} needs newer firmware`)
             : s.connected && (s.wake_words_used || []).length ? h("span", { class: "muted small" }, `listening for ${wakeWordNames(wake, s.wake_words_used)}`) : null)])),
@@ -4168,8 +4179,8 @@ const OUTCOME_CLASS = { answered: "ok", asked: "accent", done: "ok", "dry run": 
 // What a session was: a call on a satellite, a test, a replay, or Home
 // Assistant's (its satellite's, through Wyoming).
 function sessionKind(record, sats) {
-  if (record.kind === "call") return (sats && sats[record.satellite.id]) || record.satellite.name || "Session";
-  if (record.kind === "wyoming") return [record.satellite.name || "Home Assistant", WYOMING_STEPS[wyomingStep(record)]].filter(Boolean).join(" · ");
+  if (record.kind === "call") return sats[record.satellite.id] || (record.satellite.name ? satelliteLabel(record.satellite) : "Session");
+  if (record.kind === "wyoming") return [record.satellite.name ? satelliteLabel(record.satellite) : "Home Assistant", WYOMING_STEPS[wyomingStep(record)]].filter(Boolean).join(" · ");
   return record.kind === "try" ? "test" : record.kind;
 }
 
@@ -4391,7 +4402,7 @@ function wakeRecordPanel(data, preset) {
     data.speakers.map((sp) => h("option", { value: sp.name, selected: sp.name === preset || null }, sp.name)));
   const usable = data.satellites.filter((s) => s.enroll);
   const satellite = h("select", { style: "max-width:260px", "aria-label": "Satellite" },
-    data.satellites.map((s) => h("option", { value: s.key, disabled: !s.enroll || null }, s.enroll ? s.name : `${s.name} (update its firmware)`)));
+    data.satellites.map((s) => h("option", { value: s.key, disabled: !s.enroll || null }, satelliteLabel(s), s.enroll ? null : " (update its firmware)")));
   if (usable.length) satellite.value = usable[0].key;
   const words = h("datalist", { id: "wake-phrases" }, data.wake_words.map((w) => h("option", { value: w })));
   const phrase = h("input", { type: "text", list: "wake-phrases", style: "max-width:220px", "aria-label": "Wake phrase" });
@@ -4469,7 +4480,7 @@ function enrollPanel(data, preset) {
   const name = h("input", { type: "text", list: "speaker-names", value: preset || "", placeholder: "name", style: "max-width:220px", "aria-label": "Whose voice" });
   const usable = data.satellites.filter((s) => s.enroll);
   const satellite = h("select", { style: "max-width:260px", "aria-label": "Satellite" },
-    data.satellites.map((s) => h("option", { value: s.key, disabled: !s.enroll || null }, s.enroll ? s.name : `${s.name} (update its firmware)`)));
+    data.satellites.map((s) => h("option", { value: s.key, disabled: !s.enroll || null }, satelliteLabel(s), s.enroll ? null : " (update its firmware)")));
   if (usable.length) satellite.value = usable[0].key;
   let timer = null;
   const stop = () => { if (timer) clearTimeout(timer); timer = null; };
@@ -5150,7 +5161,7 @@ async function pageSession(id) {
     h("div", { class: "row session-head" },
       icon(sessionIcon(record), "big", null),
       h("div", { class: "grow" },
-        h("h1", { style: "margin:0" }, sessionKind(record)),
+        h("h1", { style: "margin:0" }, sessionKind(record, satelliteLabels())),
         h("div", { class: "muted small" }, [time(record.started), took !== null ? `${num(took, 1)} s` : null, record.dry_run && record.outcome !== "dry run" ? "dry run" : null].filter(Boolean).join(" · "))),
       h("span", { class: `badge ${OUTCOME_CLASS[record.outcome] || ""}` }, record.outcome)),
     linkedSession(record),

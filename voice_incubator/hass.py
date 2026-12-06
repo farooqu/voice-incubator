@@ -555,9 +555,13 @@ class HomeAssistant:
         result = await self.call(message)
         return (result or {}).get("response") if return_response else None
 
-    async def update_device_area(self, device_id: str, area_id: str | None) -> None:
-        await self.call({"type": "config/device_registry/update", "device_id": device_id, "area_id": area_id})
-        self.catalog.device_areas[device_id] = area_id
+    async def update_device(self, device_id: str, **changes: str | None) -> None:
+        """Apply a satellite's name or area and use the saved values right away."""
+        device = await self.call({"type": "config/device_registry/update", "device_id": device_id, **changes})
+        if "name_by_user" in changes:
+            self.catalog.device_names[device_id] = device.get("name_by_user") or device.get("name") or device_id
+        if "area_id" in changes:
+            self.catalog.device_areas[device_id] = device["area_id"]
 
     async def enable_device(self, device_id: str) -> None:
         await self.call({"type": "config/device_registry/update", "device_id": device_id, "disabled_by": None})

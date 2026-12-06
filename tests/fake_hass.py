@@ -120,6 +120,7 @@ class FakeHass:
         self.synced: list[list[str]] = []
         """The satellites each voice_incubator/satellites/sync registered."""
         self.device_areas: dict[str, str | None] = {}
+        self.device_names_by_user: dict[str, str | None] = {}
         self.disabled_devices: set[str] = set()
         """Devices disabled (by the user): a satellite's, left to another app."""
         self._event_subscribers: dict[str, list] = {}
@@ -329,6 +330,8 @@ class FakeHass:
                 + [
                     {
                         "id": s["device_id"],
+                        "name": s.get("name"),
+                        "name_by_user": self.device_names_by_user.get(s["device_id"]),
                         "area_id": self.device_areas.get(s["device_id"]),
                         "manufacturer": "Open Home Foundation",
                         "model": "Voice Incubator satellite",
@@ -525,9 +528,13 @@ class FakeHass:
             device_id = message["device_id"]
             if "area_id" in message:
                 self.device_areas[device_id] = message["area_id"]
+            if "name_by_user" in message:
+                self.device_names_by_user[device_id] = message["name_by_user"]
             if "disabled_by" in message:
                 self.set_disabled(device_id, bool(message["disabled_by"]))
-            await result({})
+            satellite = next((s for s in self.satellites.values() if s["device_id"] == device_id), {})
+            await result({"id": device_id, "area_id": self.device_areas.get(device_id),
+                          "name": satellite.get("name"), "name_by_user": self.device_names_by_user.get(device_id)})
             await self.registry_changed("device_registry_updated", {"action": "update", "device_id": device_id})
         elif kind == f"{self.timer_domain}/item/subscribe":
             entity_id = message["entity_id"]
@@ -734,7 +741,7 @@ class FakeHass:
         self.timers.setdefault(satellite["timer_list"], {})
         return {
             **satellite,
-            "device_name": satellite.get("name"),
+            "device_name": self.device_names_by_user.get(satellite["device_id"]) or satellite.get("name"),
             "area_id": area,
             "media_player": SENDSPIN_PLAYERS.get(satellite["id"]),
         }

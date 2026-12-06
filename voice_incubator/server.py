@@ -1363,8 +1363,8 @@ class VoiceIncubatorApp:
     # ----------------------------------------------------------- satellites
 
     def satellite(self, key: str) -> Satellite:
-        """A satellite as commands see it. Its area is its Home Assistant
-        device's when the Voice Incubator integration knows it, else the app's own.
+        """A satellite as commands see it. Its name and area come from its
+        Home Assistant device when linked, with the local name as a fallback.
         Its music player is the one picked for it, else its Sendspin client's
         in Music Assistant (found by MAC by the integration, else guessed)."""
         stored = self.store.satellite(key)
@@ -1378,6 +1378,9 @@ class VoiceIncubatorApp:
             or self.hass.catalog.music_player_for(key, node)
         )
         if link is not None and link.device_id:
+            # The registry refresh sees renames before the integration's next sync.
+            device_name = self.hass.catalog.device_names.get(link.device_id)
+            name = (device_name if device_name != link.device_id else None) or link.name or name
             area = self.hass.catalog.device_areas.get(link.device_id)
             linked = {"device_id": link.device_id, "timer_list": link.timer_list}
         else:
