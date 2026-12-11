@@ -4295,6 +4295,7 @@ async function pagePerson(name) {
   const sp = person.voice;
   const rename = h("input", { type: "text", value: person.name });
   const playlist = h("input", { type: "text", value: own.playlist || "", placeholder: "Mike's Mix" });
+  const musicAssistantUsername = h("input", { type: "text", value: own.music_assistant_username || "" });
   const tts = voiceSelect("tts", voices.tts || [], own.tts, "the satellite's");
   const ttsLanguage = languagePicker(voices.tts || [], tts, own.tts_language);
   const voice = voicePicker(tts, own.tts_voice, undefined, ttsLanguage);
@@ -4314,6 +4315,7 @@ async function pagePerson(name) {
   const save = async () => {
     const body = {
       ...own, playlist: playlist.value.trim(),
+      music_assistant_username: musicAssistantUsername.value.trim(),
       tts: tts.value || null, tts_language: tts.value && tts.value !== "builtin" ? languageValue(ttsLanguage, false) : null,
       tts_voice: tts.value && tts.value !== "builtin" && voice.value && voice.value !== "default" ? voice.value : null,
       agent: agent.value || null, agent_voice: agent.value ? answerVoice.value() : null,
@@ -4351,7 +4353,9 @@ async function pagePerson(name) {
       h("div", { class: "grid2" },
         field("To-do list", entityField("todo", own.todo_list, (v) => { own.todo_list = v; })),
         field("Calendar", entityField("calendar", own.calendar, (v) => { own.calendar = v; }))),
-      field("Playlist", playlist, "A Music Assistant playlist, by its name.")),
+      h("div", { class: "grid2" },
+        field("Playlist", playlist, "A Music Assistant playlist, by its name."),
+        field("Music Assistant username", musicAssistantUsername, "Search and play music as this Music Assistant user, using their allowed music sources. Leave blank to use Home Assistant's default."))),
     h("div", { class: "panel" },
       heading("h2", "Replies", "Said in this voice when they're speaking."),
       h("div", { class: "row" }, field("Text-to-speech", tts), field("Language", ttsLanguage), field("Voice", voice))),
