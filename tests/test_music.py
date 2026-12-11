@@ -8,7 +8,7 @@ import pytest
 
 from adapt_ctc.config import ConfigError
 
-from voice_incubator import actions, areas, music
+from voice_incubator import actions, areas, music, people
 from voice_incubator.commands import parse_command
 from voice_incubator.engine import Decision, Satellite
 from voice_incubator.hass import HomeAssistant
@@ -156,11 +156,11 @@ async def _hass():
 SATELLITE = Satellite("aabbccddeeff", "Fake VPE", "office", "Office")
 
 
-def _run(hass, spec, slots=None, satellite=None, dry_run=False, helper=None, integration=None):
+def _run(hass, spec, slots=None, satellite=None, dry_run=False, helper=None, integration=None, *, speaker=None, profiles=None):
     command = parse_command("c", {"description": "do it", "examples": ["do it"], **spec})
     decision = Decision({"transcript": "do it"}, command, command.behavior, "command", slots=slots or {})
     sat = satellite or Satellite(**{**SATELLITE.__dict__, "media_player": hass.catalog.music_player_for(SATELLITE.key, "fake-vpe")})
-    return actions.run(hass, decision, sat, None, dry_run, integration, helper or music.Music(hass))
+    return actions.run(hass, decision, sat, speaker, dry_run, integration, helper or music.Music(hass), people=profiles)
 
 
 class _Quiet:
@@ -360,6 +360,42 @@ def test_search_through_the_player_when_music_assistant_search_fails():
             assert outcome.speech == "Playing So What by Miles Davis."
             searched = [m["service"] for m in fake.services if "search" in m["service"]]
             assert searched.count("search") == 1  # not tried again
+        finally:
+            await hass.stop()
+            server.close()
+
+    asyncio.run(scenario())
+
+
+def test_personal_playlist_keeps_the_speakers_music_assistant_account():
+    async def scenario():
+        fake, server, hass = await _hass()
+        try:
+            profiles = {"Mike": {"playlist": "Chill", "music_assistant_username": "mike-ma"}}
+            speaker = people.speaking(profiles, ["Mike"], identified="Mike").as_dict()
+            spec = {"music": "play", "mine": "playlist"}
+            helper = music.Music(hass)
+
+            fake.broken_search = True
+            outcome = await _run(hass, {"music": "play"}, {"query": "chill", "media_type": "playlist"}, helper=helper)
+            assert outcome.name == "done"
+            assert [m["service"] for m in fake.services] == ["search", "search_media", "play_media"]
+
+            fake.broken_search = False
+            fake.services.clear()
+            outcome = await _run(hass, spec, speaker=speaker, profiles=profiles, helper=helper)
+            assert outcome.name == "done"
+            assert [m["service"] for m in fake.services] == ["search", "play_media"]
+            search, play = [m["service_data"] for m in fake.services]
+            assert (search["name"], search["media_type"], search["username"]) == ("chill", ["playlist"], "mike-ma")
+            assert play == {"media_id": "library://playlist/1", "media_type": "playlist", "username": "mike-ma"}
+
+            fake.broken_search = True
+            fake.services.clear()
+            outcome = await _run(hass, spec, speaker=speaker, profiles=profiles, helper=helper)
+            assert outcome.name == "failed"
+            assert [m["service"] for m in fake.services] == ["search"]
+            assert fake.services[0]["service_data"]["username"] == "mike-ma"
         finally:
             await hass.stop()
             server.close()

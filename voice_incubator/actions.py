@@ -1363,6 +1363,7 @@ async def _run_music(
     operation = behavior.music
     assert operation is not None
     slots = values["slots"]
+    username = values["speaker"].get("music_assistant_username")
     query = slots.get("query")
     if operation == "play" and music_ops.generic(query):
         operation = "resume"  # "play some music": whatever was playing
@@ -1432,14 +1433,14 @@ async def _run_music(
             elif music_ops.generic(query):
                 return await _say(hass, behavior, values, outcome, "missing_query", languages.speech().MUSIC_SAID["missing_query"])
             else:
-                item = await music.find(str(query), slots.get("media_type"), ids[0])
+                item = await music.find(str(query), slots.get("media_type"), ids[0], username=username)
                 trace["queries"] = [q.__dict__ for q in music_ops.queries(query, slots.get("media_type"))]
                 if item is None:
                     return await _say(hass, behavior, values, outcome, "not_found", languages.speech().not_found(music_ops.clean(query)))
             trace["found"] = {**item.as_dict(), "score": round(item.score, 3)}
             values = {**values, "media": item.as_dict()}
             speech: str | dict[str, str] = music_ops.found_said(operation, item, chosen)
-            calls = [("music_assistant", "play_media", _play_data(operation, item))]
+            calls = [("music_assistant", "play_media", _play_data(operation, item, username))]
             name = "done"
         else:
             controls, speech, name = music_ops.control(operation, slots, chosen)
@@ -1471,13 +1472,15 @@ async def _run_music(
                     raise
                 # No genre by that name: the closest of anything by it.
                 trace["genre"] = {"name": genre["name"], "error": str(err)}
-                item = await music.instead(music_ops.Item(genre["name"], genre["uri"], music_ops.GENRE), ids[0])
+                item = await music.instead(
+                    music_ops.Item(genre["name"], genre["uri"], music_ops.GENRE), ids[0], username=username,
+                )
                 if item is None:
                     return await _say(hass, behavior, values, outcome, "not_found", languages.speech().not_found(genre["name"]))
                 trace["found"] = {**item.as_dict(), "score": round(item.score, 3)}
                 values = {**values, "media": item.as_dict()}
                 speech = music_ops.found_said(operation, item, chosen)
-                data = _play_data(operation, item)
+                data = _play_data(operation, item, username)
                 outcome.sequence.append({"action": "music_assistant.play_media", "target": target, "data": data})
                 await hass.call_service("music_assistant", "play_media", data, target)
         except (HassError, ConnectionError, OSError, TimeoutError, LookupError) as err:
@@ -1557,10 +1560,12 @@ async def _move_music(
     return await _say(hass, behavior, values, outcome, "done", music_ops.moved_said(source, target, to))
 
 
-def _play_data(operation: str, item: music_ops.Item) -> dict[str, Any]:
+def _play_data(operation: str, item: music_ops.Item, username: str | None) -> dict[str, Any]:
     """``music_assistant.play_media``'s data for playing (or queueing, or
     playing music like) what was found."""
     data: dict[str, Any] = {"media_id": item.uri, "media_type": item.media_type}
+    if username:
+        data["username"] = username
     if operation == "add":
         data["enqueue"] = "add"
     elif operation == "radio":

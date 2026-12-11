@@ -6,7 +6,7 @@ import pytest
 
 from voice_incubator.people import clean, mine, names, person_name, speaking
 
-PEOPLE = {"Mike": {"todo_list": "todo.mike", "playlist": "Mike's Mix"}, "Anna": {}}
+PEOPLE = {"Mike": {"todo_list": "todo.mike", "playlist": "Mike's Mix", "music_assistant_username": "mike-ma"}, "Anna": {}}
 
 
 def test_everyone():
@@ -19,7 +19,8 @@ def test_who_is_speaking():
     # Their voice first; then whose wake word it was; then the only person.
     mike = speaking(PEOPLE, ["Mike", "Anna"], "Mike", 0.61, wake_owner="Anna")
     assert (mike.name, mike.by, mike.score) == ("Mike", "voice", 0.61)
-    assert mike.as_dict() == {"name": "Mike", "score": 0.61, "by": "voice", "todo_list": "todo.mike", "calendar": None, "playlist": "Mike's Mix"}
+    assert mike.as_dict() == {"name": "Mike", "score": 0.61, "by": "voice", "todo_list": "todo.mike",
+                              "calendar": None, "playlist": "Mike's Mix", "music_assistant_username": "mike-ma"}
     anna = speaking(PEOPLE, ["Mike", "Anna"], None, None, wake_owner="anna")
     assert (anna.name, anna.by) == ("Anna", "wake_word")
     assert speaking(PEOPLE, ["Mike", "Anna"], wake_owner="Nobody").name is None
@@ -46,6 +47,8 @@ def test_my_things():
 
 def test_clean():
     assert clean({"todo_list": " todo.mike ", "calendar": "", "tts": "tts.cloud"}) == {"todo_list": "todo.mike", "tts": "tts.cloud"}
+    assert clean({"music_assistant_username": " mike-ma "}) == {"music_assistant_username": "mike-ma"}
+    assert clean({"music_assistant_username": " "}) == {}
     with pytest.raises(ValueError, match="todo_list: a todo entity"):
         clean({"todo_list": "calendar.mike"})
     with pytest.raises(ValueError, match="unknown: color"):

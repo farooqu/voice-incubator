@@ -23,6 +23,8 @@ both. What can be theirs:
                   trained on their recordings
 ================  ==========================================================
 
+``music_assistant_username`` is the optional account to search and play music as.
+
 **Who is speaking** (``speaking``): the person their voice is identified as;
 else the one whose wake word started the call; else, in a home of one
 person, them -- unless their voice was heard and it wasn't theirs. A home of
@@ -53,7 +55,7 @@ VOICE_KEYS = ("tts", "tts_language", "tts_voice")
 AGENT_VOICE_KEYS = ("tts", "voice", "speaker", "tts_language", "tts_voice")
 """A person's own voice for the conversation agent's answers: what
 ``settings.json`` ``agent_voice`` has."""
-KEYS = (*THINGS, *VOICE_KEYS, "agent", "agent_voice", "wake_words")
+KEYS = (*THINGS, *VOICE_KEYS, "music_assistant_username", "agent", "agent_voice", "wake_words")
 BUILTIN = "builtin"
 """The app's own text-to-speech: as ``voices.BUILTIN`` has it, which people
 needs not load to read them."""
@@ -82,6 +84,7 @@ class Speaker:
             "name": self.name,
             "score": self.score,
             "by": self.by,
+            "music_assistant_username": self.own.get("music_assistant_username"),
             **{thing: self.own.get(thing) for thing in THINGS},
         }
 
