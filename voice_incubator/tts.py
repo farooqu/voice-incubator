@@ -91,23 +91,49 @@ EMOJI = re.compile(
 with the space before them."""
 
 
+_LIST_ITEM = re.compile(r"\s*(?:[-+\u2022]|\d+[.)])\s")
+_ENDS_SENTENCE = re.compile(r"[.!?:;]\s*$")
+_SPACE_BEFORE_STOP = re.compile(r"\s+([.,!?;:])(?=\s|$)")
+
+
+def lines_of(sentence: str) -> list[str]:
+    """A sentence of ``stream_to_sentences``, its lines as they are said:
+    a list's items apart (a line after one that ends a sentence, or one
+    starting with a bullet or a number), but a line wrapped in a template
+    (Home Assistant's, indented, "is \n 3 degrees\n and \n cloudy\n .")
+    joined back up, as Piper's own server does, without the space before
+    its stop."""
+    pieces: list[str] = []
+    joined = False
+    for line in sentence.splitlines():
+        line = " ".join(line.split())
+        if not line:
+            joined = False
+            continue
+        if joined and pieces and not _ENDS_SENTENCE.search(pieces[-1]) and not _LIST_ITEM.match(line):
+            pieces[-1] += " " + line
+        else:
+            pieces.append(line)
+        joined = True
+    return [_SPACE_BEFORE_STOP.sub(r"\1", piece) for piece in pieces]
+
+
 def sentences_of(text: str) -> list[str]:
     """What of ``text`` is said, in the pieces it is synthesized and played
     in, one after another: its sentences, without markdown (a conversation
     agent's **bold** and bullets, which Piper reads as "asterisk") or emoji
     (a shopping list's "🍎 Apples", which a voice may read as "red apple"),
-    a list's items apart."""
+    a list's items apart (``lines_of``)."""
     text = EMOJI.sub("", text)
-    return [line.strip() for sentence in stream_to_sentences(text) for line in sentence.splitlines() if line.strip()]
+    return [line for sentence in stream_to_sentences(text) for line in lines_of(sentence)]
 
 
 async def stream_sentences(chunks: AsyncIterable[str]) -> AsyncIterator[str]:
     """``sentences_of`` for text that comes in pieces (an LLM agent's answer
     as it is made): each sentence as soon as it is whole."""
     async for sentence in async_stream_to_sentences(chunks):
-        for line in EMOJI.sub("", sentence).splitlines():
-            if line.strip():
-                yield line.strip()
+        for line in lines_of(EMOJI.sub("", sentence)):
+            yield line
 
 
 _ON_THE_HOUR = re.compile(r"\b(\d{1,2}):00(?=\s*[ap]\.?m\b)", re.IGNORECASE)

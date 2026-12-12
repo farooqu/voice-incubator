@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import re
+import time
 import wave
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -27,6 +28,7 @@ from adapt_ctc.template import TemplateError, expand
 
 from . import __version__, areas, ha_names, languages, music, timers
 from . import addresses as satellite_addresses
+from .calls import SHOWS
 from .capabilities import CAPABILITIES
 from .capabilities import can as capabilities_can
 from .endpoint import LIMITS
@@ -191,8 +193,11 @@ async def start_web(app: "VoiceIncubatorApp") -> web.AppRunner:
             web.put("/api/settings", api.put_settings),
             web.get("/api/calls", api.calls),
             web.delete("/api/calls", api.clear_calls),
+            web.get("/api/calls/download", api.download_calls),
             web.get("/api/calls/{id}", api.call),
             web.delete("/api/calls/{id}", api.delete_call),
+            web.put("/api/calls/{id}/label", api.label_call),
+            web.get("/api/calls/{id}/download", api.download_call),
             web.get("/api/calls/{id}/audio/{name}", api.call_audio),
             web.post("/api/calls/{id}/replay", api.replay),
             web.post("/api/calls/{id}/speaker", api.add_voice),
@@ -2149,7 +2154,10 @@ class Api:
     # ---------------------------------------------------------------- calls
 
     async def calls(self, request: web.Request) -> web.Response:
-        return web.json_response({"calls": self.app.calls.list(request.query.get("satellite"))}, dumps=_dumps)
+        """The recent sessions (``?satellite=``: one's; ``?show=``: all,
+        rejected or labeled -- the labeled are every one, recent or not)."""
+        calls = self.app.calls.list(request.query.get("satellite"), _show(request))
+        return web.json_response({"calls": calls}, dumps=_dumps)
 
     async def call(self, request: web.Request) -> web.Response:
         record = self.app.calls.get(request.match_info["id"])
@@ -2165,6 +2173,60 @@ class Api:
     async def delete_call(self, request: web.Request) -> web.Response:
         self.app.calls.delete(request.match_info["id"])
         return web.json_response({"ok": True})
+
+    async def label_call(self, request: web.Request) -> web.Response:
+        """Whether a kept session's wake word was really said:
+        ``{has_wake_word: true | false | null}`` (null: no label)."""
+        body = await request.json()
+        value = body.get("has_wake_word")
+        if value is not None and not isinstance(value, bool):
+            return web.json_response({"ok": False, "error": "has_wake_word: true, false or null"}, status=400)
+        try:
+            record = self.app.calls.label(request.match_info["id"], value)
+        except ValueError as err:
+            return web.json_response({"ok": False, "error": str(err)}, status=400)
+        return web.json_response({"ok": True, "has_wake_word": record.has_wake_word})
+
+    async def download_call(self, request: web.Request) -> web.StreamResponse:
+        """A kept session as a zip: its audio, its trace and metadata.jsonl."""
+        call_id = request.match_info["id"]
+        record = self.app.calls.get(call_id)
+        if record is None or not record.kept:
+            raise FileNotFoundError("No kept session")
+        return await self._zip(request, [record], f"session-{call_id}")
+
+    async def download_calls(self, request: web.Request) -> web.StreamResponse:
+        """The kept sessions as a zip (``?satellite=``, ``?show=`` as the
+        list), recent or not: each one's audio and trace, and
+        metadata.jsonl, a line for each."""
+        show = _show(request)
+        records = self.app.calls.saved(request.query.get("satellite"), show)
+        if not records:
+            raise FileNotFoundError("No kept sessions to download")
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        return await self._zip(request, records, f"sessions-{show}-{stamp}" if show != "all" else f"sessions-{stamp}")
+
+    async def _zip(self, request: web.Request, records: list[Any], name: str) -> web.StreamResponse:
+        """Sessions zipped as they are sent (CallLog.write_zip), in a thread:
+        a few hundred of them are too big to hold."""
+        response = web.StreamResponse(headers={
+            "Content-Type": "application/zip",
+            "Content-Disposition": f'attachment; filename="{name}.zip"',
+        })
+        await response.prepare(request)
+        loop = asyncio.get_running_loop()
+        out = _StreamWriter(response, loop)
+        try:
+            await loop.run_in_executor(None, self._write_zip, out, records, name)
+        except (ConnectionError, asyncio.CancelledError):
+            _LOGGER.info("Download of %s stopped", name)
+            raise
+        await response.write_eof()
+        return response
+
+    def _write_zip(self, out: "_StreamWriter", records: list[Any], name: str) -> None:
+        self.app.calls.write_zip(out, records, name)
+        out.flush()
 
     async def call_audio(self, request: web.Request) -> web.StreamResponse:
         path = self.app.calls.audio_path(request.match_info["id"], request.match_info["name"])
@@ -2518,6 +2580,38 @@ async def _json_or_empty(request: web.Request) -> dict[str, Any]:
         return await request.json()
     except ValueError:
         return {}
+
+
+def _show(request: web.Request) -> str:
+    """Which sessions (calls.SHOWS): ``?show=``, all by default."""
+    show = request.query.get("show") or "all"
+    if show not in SHOWS:
+        raise FileNotFoundError(f"No sessions called {show!r}")
+    return show
+
+
+class _StreamWriter:
+    """A response written from a thread, as a file (zipfile's) that cannot
+    seek: in pieces of CHUNK, each sent before the next is made."""
+
+    CHUNK = 256 * 1024
+
+    def __init__(self, response: web.StreamResponse, loop: asyncio.AbstractEventLoop) -> None:
+        self.response = response
+        self.loop = loop
+        self.buffer = bytearray()
+
+    def write(self, data: bytes) -> int:
+        self.buffer += data
+        if len(self.buffer) >= self.CHUNK:
+            self.flush()
+        return len(data)
+
+    def flush(self) -> None:
+        if not self.buffer:
+            return
+        chunk, self.buffer = bytes(self.buffer), bytearray()
+        asyncio.run_coroutine_threadsafe(self.response.write(chunk), self.loop).result()
 
 
 def _dumps(data: Any) -> str:

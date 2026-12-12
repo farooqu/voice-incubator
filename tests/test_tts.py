@@ -17,6 +17,7 @@ from voice_incubator.tts import (
     audio_to_pcm,
     said_as,
     sentences_of,
+    stream_sentences,
     streamed_wav,
 )
 
@@ -51,6 +52,24 @@ def test_sentences_without_markup():
     assert sentences_of("On the shopping list: 🍎 Apples, 🥚 Eggs and Milk 🥛.") == ["On the shopping list: Apples, Eggs and Milk."]
     assert sentences_of("👨‍👩‍👧 Snacks ✅") == ["Snacks"] and sentences_of("🇺🇸") == []
     assert sentences_of("It's 72°F outside.") == ["It's 72°F outside."]
+
+
+def test_template_lines_joined_list_items_apart():
+    """A Home Assistant template's wrapped, indented lines are one sentence,
+    as Piper's own server says them (OHF-Voice/apps#26); a list's items
+    stay apart."""
+    weather = "At the moment it is \n      3 degrees\n      and \n        cloudy\n      .\n       There is a little bit of wind."
+    assert sentences_of(weather) == ["At the moment it is 3 degrees and cloudy.", "There is a little bit of wind."]
+    assert sentences_of("Here:\n- Apples\n- Bread\n\n1. one\n2. two") == ["Here:", "- Apples", "- Bread", "1. one", "2. two"]
+    assert sentences_of("First line\n\nSecond line") == ["First line", "Second line"]
+
+    async def streamed():
+        async def chunks():
+            for chunk in (weather[:25], weather[25:60], weather[60:]):
+                yield chunk
+        return [s async for s in stream_sentences(chunks())]
+
+    assert asyncio.run(streamed()) == sentences_of(weather)
 
 
 @pytest.mark.skipif(not VOICE.exists(), reason="needs the English Piper voice")

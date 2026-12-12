@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- **Sessions labeled with their wake word:** on a kept session's page, was
+  the wake word **Said** or **Not said** -- a false wake, or a rejection
+  that was right or wrong. Labeled sessions are kept until deleted (beyond
+  the limit, and through Clear). The Sessions page shows all, the wake
+  words rejected, or the labeled, and **Download** zips the kept sessions
+  shown, recent or not: each one's audio and trace, and `metadata.jsonl`
+  with a line for each (its label, wake word, how Kaldi and the second
+  opinion judged it, what was heard). One session downloads from its page.
+
 ## 0.3.9
 
 - **Timer ringing switch.** Each satellite has a Timer ringing switch in

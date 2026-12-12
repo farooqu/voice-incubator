@@ -10,6 +10,7 @@ const state = {
   catalog: {},
   pollers: [],
   leaving: [],
+  sessionsShow: "all",
 };
 
 // ------------------------------------------------------------------ helpers
@@ -4552,11 +4553,16 @@ function enrollPanel(data, preset) {
     box);
 }
 
+// Which sessions the Sessions page shows (calls.SHOWS), and downloads.
+const SESSION_SHOWS = [["all", "All"], ["rejected", "Wake rejected"], ["unlabeled", "Unlabeled"], ["labeled", "Labeled"]];
+
 async function pageSessions(query) {
   const satellite = new URLSearchParams(query || "").get("satellite");
   await loadSatellites();
   const settings = await api("GET", "settings");
   const list = h("div", { class: "list" });
+  const chips = h("div", { class: "row filter-chips", role: "group", "aria-label": "Show" });
+  const download = h("a", { class: "button", download: "" }, "Download");
   const sats = satelliteLabels();
   const session = satellite && state.satellites.find((s) => s.key === satellite);
 
@@ -4573,6 +4579,7 @@ async function pageSessions(query) {
         h("span", { title: wakeTitle(c.wake) }, sessionKind(c, sats),
           c.wake ? ` · ${c.wake.name || c.wake.wake_word}${c.wake.probability !== undefined ? ` ${prob(c.wake.probability)}` : ""}` : c.follow_up ? " · follow-up" : "")),
       c.kept ? icon("mdi:waveform", "", "Audio kept") : null,
+      wakeLabelBadge(c.has_wake_word),
       c.dry_run && c.outcome !== "dry run" ? h("span", { class: "badge" }, "dry run") : null,
       h("span", { class: `badge ${OUTCOME_CLASS[c.outcome] || ""}` }, c.outcome)));
 
@@ -4599,16 +4606,33 @@ async function pageSessions(query) {
     return out;
   }
 
+  // The satellite's, and which: as the list shows them, and downloads them.
+  const params = () => {
+    const q = new URLSearchParams();
+    if (satellite) q.set("satellite", satellite);
+    if (state.sessionsShow !== "all") q.set("show", state.sessionsShow);
+    return q.toString() ? `?${q}` : "";
+  };
+  const EMPTY = { all: "No sessions yet.", rejected: "No wake word rejected lately.", unlabeled: "Nothing left to label.", labeled: "No session labeled." };
   async function refresh() {
-    const data = await api("GET", `calls${satellite ? `?satellite=${satellite}` : ""}`);
-    fill(list, ...(data.calls.length ? rows(data.calls) : [h("p", { class: "muted" }, "No sessions yet.")]));
+    const data = await api("GET", `calls${params()}`);
+    fill(list, ...(data.calls.length ? rows(data.calls) : [h("p", { class: "muted" }, EMPTY[state.sessionsShow])]));
   }
+  function showChips() {
+    if (!SESSION_SHOWS.some(([v]) => v === state.sessionsShow)) state.sessionsShow = "all";
+    fill(chips, ...SESSION_SHOWS.map(([value, label]) => h("button", {
+      type: "button", class: `filter-chip ${state.sessionsShow === value ? "on" : ""}`, "aria-pressed": String(state.sessionsShow === value),
+      onclick: async () => { state.sessionsShow = value; showChips(); await refresh(); },
+    }, label)));
+    download.href = `api/calls/download${params()}`;
+  }
+  showChips();
 
   const keep = h("input", { type: "checkbox", checked: settings.keep_audio, onchange: async (e) => { await api("PUT", "settings", { keep_audio: e.target.checked }); refreshStatus(); toast(e.target.checked ? "Keeping audio of every session" : "Not keeping audio"); } });
   const max = h("input", { type: "number", min: 1, value: settings.max_saved_calls, style: "width:80px", onchange: async (e) => { await api("PUT", "settings", { max_saved_calls: Number(e.target.value) }); toast("Saved"); } });
   const clear = h("button", { class: "danger", onclick: async () => {
     const whose = satellite ? `the sessions on ${sats[satellite] || satellite}` : "all sessions";
-    if (!confirm(`Clear ${whose}? Their audio is deleted too.`)) return;
+    if (!confirm(`Clear ${whose}? Their audio is deleted too. Labeled ones are kept.`)) return;
     const done = await api("DELETE", `calls${satellite ? `?satellite=${satellite}` : ""}`);
     toast(`Cleared ${done.cleared} session${done.cleared === 1 ? "" : "s"}`);
     await refresh();
@@ -4621,10 +4645,47 @@ async function pageSessions(query) {
       h("label", { class: "small" }, "At most", max),
       clear),
     session && session.debug ? h("div", { class: "notice warn" }, `Debugging ${session.name}${session.debug.dry_run ? " (dry run: nothing is executed)" : ""}. New sessions appear here as they happen.`) : null,
+    h("div", { class: "row", style: "margin-top:12px" }, chips,
+      h("span", { class: "with-hint right" }, download,
+        hint("A zip of every kept session shown, recent or not: each one's audio and trace, and metadata.jsonl with a line for each — its label, wake word and how it was judged. Labeled sessions are kept until deleted."))),
     h("div", { class: "panel", style: "margin-top:12px" }, list),
   );
   await refresh();
   poll(refresh, 2000);
+}
+
+// Whether a session's wake word was said, as labeled.
+function wakeLabelBadge(has) {
+  if (has === true) return h("span", { class: "badge ok" }, "wake word");
+  if (has === false) return h("span", { class: "badge" }, "not wake word");
+  return null;
+}
+
+// Labeling a kept session with a wake word: was it really said? Pressed
+// again, the label comes off.
+function wakeLabel(record) {
+  const start = stageOf(record, "call_start");
+  if (record.kind !== "call" || !record.kept || !start || !start.wake_word) return null;
+  const id = `wake-label-${record.id}`;
+  const group = h("div", { class: "row filter-chips", role: "group", "aria-labelledby": id });
+  function show() {
+    fill(group, [[true, "Said"], [false, "Not said"]].map(([value, label]) => h("button", {
+      type: "button", class: `filter-chip ${record.has_wake_word === value ? "on" : ""}`, "aria-pressed": String(record.has_wake_word === value),
+      onclick: async () => {
+        const next = record.has_wake_word === value ? null : value;
+        try {
+          await api("PUT", `calls/${record.id}/label`, { has_wake_word: next });
+          record.has_wake_word = next;
+          show();
+          toast(next === null ? "Label removed" : next ? "Labeled: wake word said" : "Labeled: wake word not said");
+        } catch (err) { toast(String(err.message || err)); }
+      },
+    }, label)));
+  }
+  show();
+  return h("div", { class: "row", style: "margin-top:12px" },
+    h("span", { class: "with-hint" }, h("b", { id }, start.name || start.wake_word), hint("Whether the wake word was really said: a false wake, or a rejection that was right or wrong. Labeled sessions are kept until deleted, and download from the Sessions page.")),
+    group);
 }
 
 const MARK_COLORS = {
@@ -5171,9 +5232,11 @@ async function pageSession(id) {
     linkedSession(record),
     h("div", { class: "panel" },
       sessionGlance(record),
+      wakeLabel(record),
       h("div", { class: "row", style: "margin-top:12px" },
         record.audio && record.audio.call ? h("span", { class: "with-hint" }, h("button", { onclick: replay }, "Replay"), hint("Recognizes its audio again with today's commands, as a dry run: nothing happens in Home Assistant.")) : null,
         heard ? h("button", { onclick: () => { pageCommand(null, { description: "", examples: [heard.replace(/^[\s,.;:!?]+/, "").replace(/[.?!]+$/, "")] }); } }, "Make a command") : null,
+        record.kept ? h("a", { class: "button", href: `api/calls/${id}/download`, download: "" }, "Download") : null,
         record.kept ? h("button", { class: "danger right", onclick: async () => { if (confirm("Delete this session and its audio?")) { await api("DELETE", `calls/${id}`); location.hash = "#/sessions"; } } }, "Delete") : null),
       out),
     h("div", { class: "panel" },
