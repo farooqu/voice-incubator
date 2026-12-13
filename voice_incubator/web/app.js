@@ -4459,6 +4459,39 @@ function wakeTakes(sp, w) {
     h("div", { class: "row" }, h("button", { class: "danger", onclick: () => remove(null) }, "Delete all")));
 }
 
+function reviewWakeTakes(r, pending) {
+  const all = h("input", { type: "checkbox", onchange: () => {
+    for (const check of checks) check.checked = all.checked;
+    update();
+  } });
+  const checks = pending.map((t) => h("input", { type: "checkbox", value: t.review, onchange: update }));
+  const save = h("button", { class: "primary", onclick: async () => {
+    const takes = checks.filter((c) => c.checked).map((c) => c.value);
+    save.disabled = true;
+    try {
+      await api("POST", "speakers/recording/confirm", { takes });
+      toast(`Saved ${takes.length} more for ${r.speaker}`);
+      pagePeople(null, r.speaker);
+    } catch (err) { update(); toast(err.message); }
+  } });
+  function update() {
+    const n = checks.filter((c) => c.checked).length;
+    all.checked = n === checks.length;
+    all.indeterminate = n > 0 && !all.checked;
+    save.disabled = !n;
+    save.textContent = n ? `Save ${n} for ${r.speaker}` : `Save for ${r.speaker}`;
+  }
+  update();
+  return h("div", { style: "margin-bottom:16px" },
+    h("h3", {}, `${r.kept} kept for ${r.speaker} · ${pending.length} to review`),
+    h("p", { class: "small muted" },
+      `Select only recordings of ${r.speaker} saying ${quoted(r.phrase)}. Starting a new recording discards unsaved clips.`),
+    h("div", { class: "row" }, h("label", { class: "grow" }, all, " Select all"), save),
+    h("div", { class: "list", style: "max-height:45vh; overflow:auto; gap:8px; margin-top:8px" }, pending.map((t, i) => h("div", { class: "row" },
+      h("label", { class: "grow small", style: "flex-basis:220px" }, checks[i], ` ${t.why} · ${num(t.seconds, 1)} s`),
+      h("audio", { controls: true, preload: "none", src: `api/speakers/recording/${t.review}.wav`, style: "height:32px; max-width:260px" })))));
+}
+
 // Recording someone saying a wake phrase at a satellite, again and again:
 // each take kept (or why not) as it comes.
 function wakeRecordPanel(data, preset) {
@@ -4485,7 +4518,8 @@ function wakeRecordPanel(data, preset) {
     if (!document.body.contains(box)) return;
     try { show((await api("GET", "speakers/recording")).recording); } catch (err) { toast(err.message); }
   }
-  async function start() {
+  async function start(pending) {
+    if (pending.length && !confirm("Discard the unsaved clips and start a new recording?")) return;
     try { show((await api("POST", "speakers/recording", { satellite: satellite.value, name: speaker.value, phrase: phrase.value })).recording); }
     catch (err) { toast(err.message); }
   }
@@ -4505,7 +4539,7 @@ function wakeRecordPanel(data, preset) {
         h("div", { class: "row" },
           h("div", { class: "grow" }, view.text, view.progress, view.meter),
           h("button", { class: "primary", onclick: finish }, "Done")),
-        h("div", { class: "passage" }, h("p", {}, `Say ${quoted(r.phrase)}, then pause. Again and again.`)),
+        h("div", { class: "passage" }, h("p", {}, `Say ${quoted(r.phrase)}, then pause. Again and again. Choose Done to review any voice mismatches.`)),
         view.takes);
     }
     const heard = r.heard !== null ? ` · the satellite heard ${r.heard}` : "";
@@ -4525,12 +4559,19 @@ function wakeRecordPanel(data, preset) {
       return;
     }
     view = null;
+    if (r && r.checking) {
+      fill(box, h("div", {}, "Checking the last recordings…"));
+      timer = setTimeout(refresh, 500);
+      return;
+    }
+    const pending = r ? r.takes.filter((t) => t.review) : [];
     const last = !r ? null
       : r.state === "failed" ? h("div", { class: "notice bad" }, `${r.speaker}: ${r.error || "failed"}`)
       : null;
     fill(box, last,
+      pending.length ? reviewWakeTakes(r, pending) : null,
       usable.length
-        ? h("div", { class: "row" }, words, speaker, satellite, phrase, h("button", { class: "primary", onclick: start }, "Start"))
+        ? h("div", { class: "row" }, words, speaker, satellite, phrase, h("button", { class: "primary", onclick: () => start(pending) }, "Start"))
         : h("div", { class: "muted" }, data.satellites.length ? "Update a satellite's firmware to record from it." : "No satellite is connected."));
   }
   show(data.recording);

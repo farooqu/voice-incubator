@@ -14,6 +14,8 @@ capture, while monitored: a wake word then starts no call) and reports what
 its wake words heard. Silero cuts the stream into utterances; each one of a
 wake word's length is a take, kept when it sounds like the speaker: it scores
 TAKE_SCORE or more against their voice, and no one else's scores higher.
+After listening stops, the user can play and confirm speaker mismatches
+until the next recording replaces this one.
 Whether the satellite's own model heard it is noted: how well the word does
 for them now.
 
@@ -91,6 +93,8 @@ class WakeRecording:
     error: str | None = None
     takes: list[dict[str, Any]] = field(default_factory=list)
     """This recording's, newest first: kept or not, and why."""
+    pending: dict[str, bytes] = field(default_factory=dict, repr=False)
+    """Only speaker mismatches, keyed independently of the order takes arrive in."""
     checking: int = 0
     level: float | None = None
     audio: bytearray = field(default_factory=bytearray)
@@ -176,12 +180,16 @@ class WakeRecording:
         )
 
     def taken(self, kept: bool, start: float, end: float, *, why: str | None = None,
-              score: float | None = None, take: dict[str, Any] | None = None) -> None:
+              score: float | None = None, take: dict[str, Any] | None = None, review: bytes | None = None) -> None:
         self.takes.insert(0, {
             "kept": kept, "why": why, "seconds": round(end - start, 2),
             "score": None if score is None else round(score, 3), "heard": self.heard(start, end),
             "id": take["id"] if take else None,
         })
+        if review is not None:
+            key = uuid.uuid4().hex[:16]
+            self.pending[key] = review
+            self.takes[0]["review"] = key
 
     def to_json(self) -> dict[str, Any]:
         heard = [t["heard"] for t in self.takes if t["kept"] and t["heard"] is not None]
@@ -202,7 +210,7 @@ class WakeRecording:
             "target": TARGET_TAKES,
             "good": GOOD_TAKES,
             "level": self.level,
-            "takes": self.takes[:30],
+            "takes": self.takes[:30] if self.listening else self.takes,
         }
 
 

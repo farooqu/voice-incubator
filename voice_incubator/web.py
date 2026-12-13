@@ -209,6 +209,8 @@ async def start_web(app: "VoiceIncubatorApp") -> web.AppRunner:
             web.get("/api/speakers/recording", api.wake_recording),
             web.post("/api/speakers/recording", api.start_wake_recording),
             web.delete("/api/speakers/recording", api.stop_wake_recording),
+            web.get("/api/speakers/recording/{take}.wav", api.preview_wake_take),
+            web.post("/api/speakers/recording/confirm", api.confirm_wake_takes),
             web.get("/api/speakers/{name}/wake/{word}/{take}.wav", api.wake_take),
             web.delete("/api/speakers/{name}/wake/{word}/{take}", api.delete_wake_takes),
             web.delete("/api/speakers/{name}/wake/{word}", api.delete_wake_takes),
@@ -260,6 +262,16 @@ def satellite_examples() -> dict[str, dict[str, str]]:
         },
         "repeat": {"done": "{{ result.said }}", "nothing_said": say.NOTHING_SAID},
     }
+
+
+def _wav_response(pcm: bytes) -> web.Response:
+    out = io.BytesIO()
+    with wave.open(out, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(SAMPLE_RATE)
+        wav.writeframes(pcm)
+    return web.Response(body=out.getvalue(), content_type="audio/wav")
 
 
 class Api:
@@ -848,13 +860,7 @@ class Api:
             settings["speaker"] = body["speaker"]
         async with app._model_lock:  # pylint: disable=protected-access
             pcm = await asyncio.to_thread(app.speech.synthesize, text, settings)
-        out = io.BytesIO()
-        with wave.open(out, "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(SAMPLE_RATE)
-            wav.writeframes(pcm)
-        return web.Response(body=out.getvalue(), content_type="audio/wav")
+        return _wav_response(pcm)
 
     async def try_sounds(self, request: web.Request) -> web.Response:
         """The call's sounds on ``instrument`` from ``pitch`` (the Settings
@@ -868,13 +874,7 @@ class Api:
         pitch = areas.pitch_value(body["pitch"]) if body.get("pitch") else note_name(app.speech.instruments.pitch(instrument))
         made = await app.speech.sounds(instrument, pitch)
         gap = bytes(int(0.6 * SAMPLE_RATE) * 2)
-        out = io.BytesIO()
-        with wave.open(out, "wb") as wav:
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(SAMPLE_RATE)
-            wav.writeframes(gap.join(made.get(name, b"") for name in (*SOUNDS, RING)))
-        return web.Response(body=out.getvalue(), content_type="audio/wav")
+        return _wav_response(gap.join(made.get(name, b"") for name in (*SOUNDS, RING)))
 
     async def delete_name(self, request: web.Request) -> web.Response:
         compiled = self.app.store.put_name(request.match_info["kind"], request.match_info["id"], None)
@@ -2306,6 +2306,20 @@ class Api:
 
     async def stop_wake_recording(self, request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "recording": await self.app.stop_wake_recording()})
+
+    async def preview_wake_take(self, request: web.Request) -> web.Response:
+        recording = self.app.wake_recording
+        key = request.match_info["take"]
+        if recording is None or key not in recording.pending:
+            raise FileNotFoundError("No such recording")
+        response = _wav_response(recording.pending[key])
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    async def confirm_wake_takes(self, request: web.Request) -> web.Response:
+        body = await request.json()
+        status = self.app.confirm_wake_takes(body.get("takes"))
+        return web.json_response({"ok": True, "recording": status})
 
     async def wake_take(self, request: web.Request) -> web.StreamResponse:
         m = request.match_info
