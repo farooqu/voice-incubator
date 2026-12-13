@@ -28,9 +28,11 @@ def test_takes_with_the_voice(tmp_path):
     takes = WakeTakes(tmp_path / "wake_recordings", speakers)
     first = takes.add("Jenn", "okay_nabu", "okay nabu", b"\x00\x00" * 16000, satellite="Kitchen")
     takes.add("Jenn", "okay_nabu", "okay nabu", b"\x00\x00" * 8000)
-    takes.add("Mike", "okay_nabu", "Okay Nabu", b"\x00\x00" * 8000)
+    last = takes.add("Mike", "okay_nabu", "Okay Nabu", b"\x00\x00" * 8000)
     assert takes.path(first).is_file() and first["seconds"] == 1.0 and first["satellite"] == "Kitchen"
-    assert takes.phrases() == {"okay_nabu": {"phrase": "okay nabu", "speakers": {"Jenn": 2, "Mike": 1}}}
+    assert takes.phrases() == {
+        "okay_nabu": {"phrase": "okay nabu", "speakers": {"Jenn": 2, "Mike": 1}, "latest": last["at"]}
+    }
     assert [len(v) for v in takes.of("okay_nabu", ["Jenn"]).values()] == [2]
     assert takes.find("Jenn", "okay_nabu", first["id"]) == takes.path(first)
     assert takes.remove("Jenn", "okay_nabu", first["id"]) == 1 and not takes.path(first).exists()

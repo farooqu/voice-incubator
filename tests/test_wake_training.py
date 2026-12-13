@@ -9,6 +9,7 @@ import json
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -173,6 +174,54 @@ def make_training(tmp_path: Path, mode: str = "ok", **kwargs) -> tuple[WakeTrain
     return training, installed
 
 
+def test_labeled_wake_windows(tmp_path, monkeypatch):
+    pytest.importorskip("pymicro_features")
+    piper = pytest.importorskip("piper")
+    call, = make_recordings(tmp_path / "calls", 1)
+    audio = wake_positives._read_wav(call)
+    expected = wake_positives.features(np.pad(audio[:8000], (51200 - 8000, 0)))[-204:]
+    phrase = wake_positives.features(np.pad(audio[3200:14400], (51200 - 11200, 0)))[-204:]
+    voice = SimpleNamespace(
+        config=SimpleNamespace(num_speakers=1, sample_rate=16000),
+        synthesize=lambda *a, **k: [SimpleNamespace(audio_float_array=audio * 10)],
+    )
+    monkeypatch.setattr(piper.PiperVoice, "load", lambda path: voice)
+
+    async def run() -> None:
+        training, _ = make_training(tmp_path)
+        training.voice = tmp_path / "voice.onnx"
+        training.voice.touch()
+        training.check_model = lambda word: None
+
+        async def step(job, log_file, command):
+            if "--phrase" in command:
+                assert "--real" not in command
+                assert wake_positives.main(command[3:]) == 0
+                return
+            spec = json.loads(Path(command[-1]).read_text())
+            marked = np.load(spec["sessions"]["not_said"])
+            assert marked.shape == (1, 204, 40) and marked.dtype == np.uint16
+            np.testing.assert_array_equal(marked[0], expected)
+            np.testing.assert_array_equal(np.load(spec["sessions"]["said"]), phrase[None])
+            assert len(np.load(spec["positives"]["training"])) == 30
+            assert len(np.load(spec["positives"]["validation"])) == 1
+            Path(spec["out"]).write_bytes(b"model")
+
+        monkeypatch.setattr(training, "_step", step)
+        job = await training.start("hey tester", sessions={
+            "said": [(call, 0.2, 0.9), (tmp_path / "gone.wav", 0, 1)],
+            "not_said": [(call, 0, 0.5), (call, 0, 0), (call, 0, 2)],
+        })
+        await training._task
+        assert job.state == "done", job.error
+        trained = json.loads((tmp_path / "wake_words/hey_tester.json").read_text())["trained"]
+        assert trained["sessions"] == {"said": 1, "not_said": 1} and trained["examples_at"] == job.started
+        assert WakeTraining(training.work_dir, None, [], None, "en").job.sessions == trained["sessions"]
+        assert not (training.work_dir / job.id).exists()
+
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(not VOICE.exists(), reason="no Piper voice")
 def test_a_wake_word_from_its_phrase(tmp_path):
     pytest.importorskip("pymicro_features")
@@ -190,6 +239,7 @@ def test_a_wake_word_from_its_phrase(tmp_path):
         saved = json.loads((tmp_path / "wake_words/hey_tester.json").read_text())
         assert saved["wake_word"] == "Hey Tester" and saved["trained"]["clips"] == 4
         assert saved["trained"]["recordings"] == {}
+        assert saved["trained"]["sessions"] == {} and saved["trained"]["examples_at"] == job.started
         assert (tmp_path / "wake_words/hey_tester.tflite").read_bytes() == MODEL.read_bytes()
         # The work is gone; the log and what became of the job stay.
         assert sorted(p.name for p in (tmp_path / "data/wake_training").iterdir()) == ["hey_tester.log", "job.json"]
@@ -274,7 +324,7 @@ def test_what_keeps_it_from_training(tmp_path):
         assert "language" in (await training.status())["unavailable"]
         training.voice = tmp_path / "missing.onnx"
         assert "voice is missing" in (await training.status())["unavailable"]
-        training.voice = VOICE
+        training.voice.touch()  # Availability only checks for the file; no synthesis in this test.
         training.kit_dirs = [tmp_path / "nowhere"]
         assert "No training kit" in (await training.status())["unavailable"]
         training.kit_dirs = [tmp_path / "kit"]
@@ -327,7 +377,13 @@ def test_a_real_model(tmp_path):
         )
         training.positive_clips = 20
         training.training_steps = [100]
-        job = await training.start("hey tester", {"Alice": make_recordings(tmp_path / "takes", 2)})
+        job = await training.start(
+            "hey tester", {"Alice": make_recordings(tmp_path / "takes", 2)},
+            sessions={
+                "said": [(ROOT / "tests/okay_nabu_turn_on_the_lights.wav", 0, 1.0)],
+                "not_said": [(ROOT / "tests/okay_nabu_turn_on_the_lights.wav", 1.5, 2.5)],
+            },
+        )
         await asyncio.wait_for(training._task, 600)  # pylint: disable=protected-access
         assert job.state == "done", training.log()[-2000:]
         model = load_wake_model(custom / "hey_tester.tflite", custom / "hey_tester.json")

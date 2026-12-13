@@ -3907,6 +3907,12 @@ function recordingsText(recordings) {
   return Object.entries(recordings || {}).map(([name, n]) => `${name} (${n})`).join(", ");
 }
 
+function trainingExamples(training) {
+  const sessions = training?.sessions;
+  return [recordingsText(training?.recordings), sessions?.said ? `Said (${sessions.said})` : "",
+    sessions?.not_said ? `Not said (${sessions.not_said})` : ""].filter(Boolean).join(", ");
+}
+
 // A phrase as a wake word's name, as the app makes it ("okay nabu" -> "Okay Nabu").
 function titled(phrase) {
   return String(phrase || "").split(/\s+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(" ");
@@ -3919,7 +3925,7 @@ function titled(phrase) {
 // be removed again. The phrase suggests what has been
 // recorded: everyone's takes, or one speaker's ("okay nabu (Mike)", which
 // fills in their name and theirs alone).
-function wakeTraining(first, reload) {
+function wakeTraining(first, reload, words) {
   const box = h("div");
   const recordedPhrases = Object.values(first.recorded || {});
   const own = new Map();
@@ -3934,6 +3940,9 @@ function wakeTraining(first, reload) {
   const name = h("input", { type: "text", placeholder: "Hey Computer", style: "max-width:220px", "aria-label": "Name" });
   const stages = { positives: "Saying it", preparing: "Preparing", training: "Training", converting: "Saving" };
   const whose = h("div", { class: "row small" });
+  const sessions = h("div", { class: "small", style: "margin-top:10px" });
+  const sources = { said: h("input", { type: "checkbox" }), not_said: h("input", { type: "checkbox" }) };
+  const target = h("div", { class: "small muted", style: "margin:6px 0", "aria-live": "polite" });
   const button = h("button", { class: "primary", onclick: start }, "Train");
   let ticks = [];
   let only = null;
@@ -3949,22 +3958,58 @@ function wakeTraining(first, reload) {
       filled = null;
     }
     const said = wakeWordId(phrase.value);
-    const word = wakeWordId(name.value) || said;
     const found = (first.recorded || {})[said];
-    const trained = first.trained || [];
     name.placeholder = titled(phrase.value) || "Hey Computer";
-    button.textContent = trained.includes(word) || trained.includes(`${word}_trained`) ? "Train again" : "Train";
+    updateTarget();
+    const counts = first.sessions[said];
+    for (const [label, box] of Object.entries(sources)) {
+      box.disabled = !counts?.[label];
+      box.checked = !box.disabled;
+    }
+    fill(sessions, counts ? [
+      h("div", { class: "row" }, h("b", {}, "Labeled sessions"),
+        h("label", {}, sources.said, ` Said · positive (${counts.said})`),
+        h("label", {}, sources.not_said, ` Not said · negative (${counts.not_said})`)),
+      h("div", { class: "muted" }, "Uses the wake portion of saved sessions from all speakers, regardless of the selection above."),
+    ] : null);
     ticks = found ? Object.entries(found.speakers).map(([speaker, n]) => ({ name: speaker, box: h("input", { type: "checkbox", checked: !only || speaker === only }), n })) : [];
     fill(whose, ticks.length
-      ? ["With the recordings of", ticks.map((t) => h("label", {}, t.box, ` ${t.name} (${t.n})`))]
-      : said.length >= 3 ? h("span", { class: "muted" }, "Nobody has recorded it: ", h("a", { href: "#/people" }, "record it on the People page"), " for a model that hears them better.") : null);
+      ? [h("b", {}, "Personal recordings"), ticks.map((t) => h("label", {}, t.box, ` ${t.name} (${t.n})`))]
+      : said.length >= 3 ? h("span", { class: "muted" }, "No personal recordings. ", h("a", { href: "#/people" }, "Record this phrase on the People page")) : null);
   }
   phrase.addEventListener("input", () => { only = null; recorded(); });
-  name.addEventListener("input", () => {
-    const word = wakeWordId(name.value) || wakeWordId(phrase.value);
-    const trained = first.trained || [];
-    button.textContent = trained.includes(word) || trained.includes(`${word}_trained`) ? "Train again" : "Train";
-  });
+  name.addEventListener("input", updateTarget);
+  function updateTarget() {
+    const id = wakeWordId(name.value) || wakeWordId(phrase.value);
+    const model = words.find((w) => w.id === id);
+    const existing = model && !model.custom ? words.find((w) => w.id === `${id}_trained`) : model;
+    const replace = existing && first.trained.includes(existing.id);
+    button.textContent = replace ? "Train again" : "Train";
+    button.disabled = !!existing && !replace;
+    target.textContent = replace ? `Replaces ${existing.name} when training finishes.`
+      : existing ? `${existing.name} has no local training history. Enter a different name to keep it and train a copy.`
+      : name.value ? `Creates ${name.value} as a separate model.` : "";
+  }
+  function prepare(word) {
+    only = filled = null;
+    phrase.value = word.trained?.phrase || word.phrase;
+    name.value = word.name;
+    const local = first.trained.includes(word.id);
+    if (!local) {
+      let n = 1;
+      do {
+        const suffix = n === 1 ? " (custom)" : ` (custom ${n})`;
+        name.value = word.name.slice(0, 60 - suffix.length) + suffix;
+        n++;
+      } while (words.some((w) => w.id === wakeWordId(name.value)));
+    }
+    recorded();
+    if (local && Object.keys(word.trained.recordings || {}).length) {
+      for (const t of ticks) t.box.checked = Object.hasOwn(word.trained.recordings, t.name);
+    }
+    panel.scrollIntoView({ block: "center" });
+    phrase.focus({ preventScroll: true });
+  }
   let followed = false;
   async function poll() {
     if (!document.body.contains(box)) return;
@@ -3980,7 +4025,7 @@ function wakeTraining(first, reload) {
     catch (err) { toast(err.message); }
   }
   async function start() {
-    const body = { phrase: phrase.value };
+    const body = { phrase: phrase.value, sessions: Object.keys(sources).filter((label) => sources[label].checked) };
     if (name.value.trim()) body.name = name.value.trim();
     if (ticks.length) body.speakers = ticks.filter((t) => t.box.checked).map((t) => t.name);
     try { await api("POST", "wake_training", body); poll(); }
@@ -4001,10 +4046,11 @@ function wakeTraining(first, reload) {
       setTimeout(poll, 2000);
       return;
     }
+    const examples = trainingExamples(job);
     if (job && job.state === "running") {
       followed = true;
       const left = job.seconds_left != null ? ` · about ${Math.max(1, Math.round(job.seconds_left / 60))} min left` : "";
-      const recs = Object.keys(job.recordings || {}).length ? ` · with ${recordingsText(job.recordings)}` : "";
+      const recs = examples ? ` · ${examples}` : "";
       fill(box, h("div", { class: "row" },
         h("div", { class: "grow" },
           h("div", {}, `${job.name || quoted(job.phrase)}: ${stages[job.stage] || job.stage}${left}${recs}`),
@@ -4015,7 +4061,7 @@ function wakeTraining(first, reload) {
     }
     if (followed && job && job.state === "done") return reload(job.word);
     const last = !job ? null
-      : job.state === "done" ? h("div", { class: "notice ok" }, `Trained ${job.name || quoted(job.phrase)}${Object.keys(job.recordings || {}).length ? ` with the recordings of ${recordingsText(job.recordings)}` : ""}. `, h("a", { href: `#/wake?word=${encodeURIComponent(job.word)}` }, "Tune it"))
+      : job.state === "done" ? h("div", { class: "notice ok" }, `Trained ${job.name || quoted(job.phrase)}${examples ? ` with ${examples}` : ""}. `, h("a", { href: `#/wake?word=${encodeURIComponent(job.word)}` }, "Tune it"))
       : job.state === "cancelled" ? null
       : h("div", { class: "notice bad" }, `${job.name || quoted(job.phrase)}: ${job.error || job.state} `, h("a", { href: "api/wake_training/log", target: "_blank" }, "Log"));
     const parts = { trainer: "TensorFlow", kit: "the training kit" };
@@ -4034,14 +4080,15 @@ function wakeTraining(first, reload) {
       : status.unavailable ? h("div", { class: "muted" }, status.unavailable)
         : [h("div", { class: "row" }, phrase, name,
             hint("What it's called on this page and in the wake word lists: “Okay Nabu (Mike)” for one trained with Mike's recordings, beside the others. Its phrase's name when left empty."),
-            button), whose, h("datalist", { id: "wake-recorded" }, options),
+            button), target, whose, sessions, h("datalist", { id: "wake-recorded" }, options),
           status.room_hours ? h("div", { class: "muted small" }, `And against ${num(status.room_hours, 0)} h of this home's own audio.`) : null,
           installed]);
   }
   show(first);
-  return h("div", { class: "panel" },
+  const panel = h("div", { class: "panel" },
     heading("h2", "Train", `Type a wake phrase. Piper says it ${first.clips.toLocaleString()} ways and a model learns it against speech, music and noise: about 20 minutes on a Raspberry Pi 5, using all of it. People's own recordings of it (the People page) are trained with too: several people's help everyone, and a built-in phrase trained so is a word of its own beside the built-in one. It is added unverified, at its own cutoff; try it before relying on it. Training a word trained here again replaces it when done.`),
     box);
+  return { panel, prepare };
 }
 
 async function pageWakeWords(query) {
@@ -4084,8 +4131,16 @@ async function pageWakeWords(query) {
   const opened = new Set(params.get("word") ? [params.get("word")] : []);
   const filter = wake.wake_words.length > 12 ? h("input", { type: "search", placeholder: `Filter ${wake.wake_words.length} wake words`, style: "max-width:260px" }) : null;
   const list = h("div", { class: "list" });
+  const trainer = wakeTraining(training, reload, wake.wake_words);
   function row(word) {
     const users = using(word.id);
+    const key = wakeWordId(word.trained?.phrase || word.phrase);
+    const since = word.trained?.examples_at || Date.parse(word.trained?.at) / 1000 || 0;
+    const fresh = [];
+    if (training.recorded[key]?.latest > since) fresh.push("recordings");
+    if (training.sessions[key]?.latest > since) fresh.push("labeled sessions");
+    const examples = trainingExamples(word.trained);
+    const local = training.trained.includes(word.id);
     const details = h("details", { class: "family" },
       h("summary", { class: "item" },
         icon("mdi:chevron-right", "chevron"),
@@ -4096,9 +4151,14 @@ async function pageWakeWords(query) {
             word.custom ? "custom" : "built in",
             word.verified ? `verified, ${word.verifier.confusables.length} confusables` : "not verified",
             `cutoff ${num(word.cutoff)}`,
-            word.trained && Object.keys(word.trained.recordings || {}).length ? `trained with ${recordingsText(word.trained.recordings)}` : null,
+            examples ? `trained with ${examples}` : null,
             users.length ? `on ${users.map(satelliteLabel).join(", ")}` : null,
-          ].filter(Boolean).join(" · "))),
+          ].filter(Boolean).join(" · ")),
+          word.custom && fresh.length ? h("div", { class: "small", style: "color:var(--accent);margin-top:3px" }, `${since ? "New" : "Available"}: ${fresh.join(" and ")}`) : null),
+        word.custom ? h("button", { type: "button", disabled: training.job?.state === "running", onclick: (e) => {
+          e.preventDefault();
+          trainer.prepare(word);
+        } }, local ? "Retrain" : "Train a copy") : null,
         preferred.includes(word.id) ? h("span", { class: "badge accent" }, "preferred") : null,
         Object.keys(word.tuning || {}).length ? h("span", { class: "badge" }, "changed") : null,
         word.runs ? null : h("span", { class: "badge bad", title: word.error || "" }, "can't run")),
@@ -4169,7 +4229,7 @@ async function pageWakeWords(query) {
             location.hash = `#/wake?word=${encodeURIComponent(data.id)}`;
           } catch (err) { toast(err.message); }
         } }, "Upload"))),
-    wakeTraining(training, reload),
+    trainer.panel,
   );
 }
 

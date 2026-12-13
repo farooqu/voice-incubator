@@ -91,6 +91,9 @@ class CallRecord:
     has_wake_word: bool | None = None
     """Labeled: whether the wake word was really said (None: not labeled)."""
 
+    labeled_at: float | None = None
+    """When the label last changed, even for a session recorded long ago."""
+
     debug_session: bool = False
     dry_run: bool = False
     finished: float | None = None
@@ -116,9 +119,12 @@ class CallRecord:
             "dry_run": self.dry_run,
             "links": self.links,
         }
+        if self.has_wake_word is not None:
+            out["labeled_at"] = self.labeled_at or self.started
+        if full or self.has_wake_word is not None:
+            out["marks"] = self.marks
         if full:
             out["stages"] = self.stages
-            out["marks"] = self.marks
         else:
             out.update(self._glance())
         return out
@@ -132,7 +138,7 @@ class CallRecord:
             if kind == "call_start":
                 out["wake"] = {
                     k: stage[k]
-                    for k in ("wake_word", "name", "probability", "max_probability", "cutoff")
+                    for k in ("wake_word", "name", "phrase", "probability", "max_probability", "cutoff")
                     if k in stage
                 }
             elif kind == "follow_up":
@@ -248,7 +254,7 @@ class CallRecord:
         record = cls(data["id"], data.get("kind", "call"), data.get("satellite") or {})
         for key in (
             "started", "stages", "outcome", "summary", "audio", "marks", "links", "kept",
-            "has_wake_word", "debug_session", "dry_run", "finished",
+            "has_wake_word", "labeled_at", "debug_session", "dry_run", "finished",
         ):
             if key in data:
                 setattr(record, key, data[key])
@@ -357,6 +363,8 @@ class CallLog:
             raise FileNotFoundError("No such session")
         if not record.kept or not (self.calls_dir / call_id).is_dir():
             raise ValueError("Only a kept session can be labeled")
+        if record.has_wake_word != has_wake_word:
+            record.labeled_at = time.time() if has_wake_word is not None else None
         record.has_wake_word = has_wake_word
         self._write_trace(record)
         if has_wake_word is None:
