@@ -162,7 +162,8 @@ async def _scenario(tmp_path: Path, piper) -> None:
                 assert response.status == 200 and len(await response.read()) > RATE
             assert (await api("DELETE", f"speakers/Alice/wake/okay_nabu/{take['id']}"))[0] == 200
             assert (await api("GET", "wake_training"))[1]["recorded"] == {
-                "okay_nabu": {"phrase": "okay nabu", "speakers": {"Alice": word["count"] - 1}}
+                "okay_nabu": {"phrase": "okay nabu", "speakers": {"Alice": word["count"] - 1},
+                              "latest": max(t["at"] for t in word["takes"] if t != take)}
             }
             satellite.room_audio = None
 

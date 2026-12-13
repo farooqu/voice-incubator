@@ -279,6 +279,8 @@ class WakeTakes:
             for word, entry in (profile.get("wake") or {}).items():
                 found = out.setdefault(word, {"phrase": entry.get("phrase") or word, "speakers": {}})
                 found["speakers"][name] = len(entry.get("takes") or [])
+                for take in entry.get("takes") or []:
+                    found["latest"] = max(found.get("latest", 0), take["at"])
         return out
 
 

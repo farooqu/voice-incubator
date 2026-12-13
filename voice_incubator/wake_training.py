@@ -17,6 +17,8 @@ Raspberry Pi 5, and about 2 GB):
 
 The speakers' own recordings of the phrase (voice_incubator/wake_recordings.py),
 of whoever is ticked, join Piper's clips: a model that hears them better.
+Saved sessions labeled Said and Not said are separate training sets for the
+phrase, across all speakers. Neither contributes to validation.
 
 The model and its manifest then go in the custom wake word directory, like an
 uploaded one: unverified, at ``CUTOFF``, until given confusables. A word
@@ -64,8 +66,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import yaml
 
+from .wake_positives import session_features
 from .wake_training_setup import SetupError, TrainingSetup
 from .wake_words import TRAINED_SUFFIX
 
@@ -215,6 +219,8 @@ class Job:
     """Whose recordings it is trained with, and how many."""
     again: bool = False
     """It replaces a word trained here before."""
+    sessions: dict[str, int] = field(default_factory=dict)
+    """Usable sessions by label, independent of the selected speakers."""
 
     @property
     def progress(self) -> float:
@@ -228,6 +234,7 @@ class Job:
             "state": self.state, "stage": self.stage,
             "done": self.done, "total": self.total, "started": self.started, "finished": self.finished,
             "error": self.error, "progress": self.progress, "recordings": self.recordings, "again": self.again,
+            "sessions": self.sessions,
         }
         if self.state == "running" and 0.02 < self.progress < 1.0:
             elapsed = time.time() - self.started
@@ -438,8 +445,6 @@ class WakeTraining:
             for mmap in mmaps:
                 # A RaggedMmap's values, flat: 40 features a frame.
                 with contextlib.suppress(OSError, TypeError):
-                    import numpy as np  # pylint: disable=import-outside-toplevel
-
                     size = np.dtype((mmap / "dtype.ninja").read_text().strip()).itemsize
                     frames += (mmap / "data.ninja").stat().st_size // (40 * size)
             found.append({"name": f"room-{where.name}", "dir": str(where), **ROOM_WEIGHTS,
@@ -468,9 +473,13 @@ class WakeTraining:
 
     # ---------------------------------------------------------------- run
 
-    async def start(self, text: Any, recordings: dict[str, list[Path]] | None = None, name: Any = None) -> Job:
+    async def start(
+        self, text: Any, recordings: dict[str, list[Path]] | None = None, name: Any = None, *,
+        sessions: dict[str, list[tuple[Path, float, float]]] | None = None,
+    ) -> Job:
         """Train ``text``'s wake word, with ``recordings`` of it (by speaker),
-        called ``name`` (None: the phrase). Its id is its name's."""
+        called ``name`` (None: the phrase). ``sessions`` groups call WAVs
+        and their wake boundaries in seconds by label."""
         phrase = phrase_of(text)
         called = " ".join(str(name or "").split()) or None
         word = word_id(called or phrase)
@@ -489,6 +498,7 @@ class WakeTraining:
         again = self.exists(word)
         if again and not self.retrainable(word):
             raise TrainingError(f"There is a wake word {word} already that wasn't trained here.")
+        started = time.time()
         why = await self.unavailable()
         if why:
             raise TrainingError(why)
@@ -496,9 +506,10 @@ class WakeTraining:
         self.job = Job(
             id=uuid.uuid4().hex[:12], phrase=phrase, word=word, name=called, again=again,
             recordings={name: len(paths) for name, paths in self._recordings.items()},
+            started=started, sessions={label: len(clips) for label, clips in (sessions or {}).items()},
         )
         self._save_job()
-        self._task = asyncio.ensure_future(self._run(self.job))
+        self._task = asyncio.ensure_future(self._run(self.job, sessions or {}))
         return self.job
 
     async def cancel(self) -> None:
@@ -522,7 +533,7 @@ class WakeTraining:
                 self.job.state, self.job.error = "interrupted", "The app stopped while it was training."
                 self._save_job()
 
-    async def _run(self, job: Job) -> None:
+    async def _run(self, job: Job, sessions: dict[str, list[tuple[Path, float, float]]]) -> None:
         work = self.work_dir / job.id
         log = self.work_dir / f"{job.word}.log"
         try:
@@ -536,6 +547,19 @@ class WakeTraining:
             for name, paths in self._recordings.items():
                 for index, path in enumerate(paths):
                     shutil.copyfile(path, recorded / f"{word_id(name)}_{index:03d}.wav")
+            labeled = {}
+            for label, clips in sessions.items():
+                # A session can be deleted after selection. Count only what we read.
+                windows = []
+                for path, start, end in clips:
+                    window = await asyncio.to_thread(session_features, path, start, end, FRAMES)
+                    if window is not None:
+                        windows.append(window)
+                job.sessions[label] = len(windows)
+                if windows:
+                    labeled[label] = str(work / f"{label}.npy")
+                    await asyncio.to_thread(np.save, labeled[label], windows)
+                    windows.clear()
             room = self.room_negatives()
             with log.open("w", encoding="utf-8") as log_file:
                 log_file.write(f"Training {job.phrase!r} as {job.word} with the kit in {kit.directory}\n")
@@ -543,6 +567,8 @@ class WakeTraining:
                     log_file.write("With the home's audio: " + ", ".join(f"{r['name']} ({r['hours']} h)" for r in room) + "\n")
                 if job.recordings:
                     log_file.write("With the recordings of " + ", ".join(f"{n} ({c})" for n, c in job.recordings.items()) + "\n")
+                for label, count in job.sessions.items():
+                    log_file.write(f"With {count} sessions labeled {label}\n")
                 log_file.flush()
                 await self._step(job, log_file, [
                     sys.executable, "-m", "voice_incubator.wake_positives",
@@ -558,6 +584,7 @@ class WakeTraining:
                     "positives": {s: str(work / "features" / f"{s}.npy") for s in ("training", "validation")},
                     "positive": kit.positive,
                     "negatives": [*kit.negatives, *({k: v for k, v in r.items() if k != "hours"} for r in room)],
+                    "sessions": labeled,
                     "batch_size": BATCH_SIZE,
                     "training_steps": self.training_steps,
                     "learning_rates": LEARNING_RATES[: len(self.training_steps)],
@@ -642,7 +669,7 @@ class WakeTraining:
         shutil.copyfile(tflite, model)
         extra = {
             "clips": self.positive_clips, "steps": sum(self.training_steps), "temperature": TEMPERATURE,
-            "recordings": job.recordings,
+            "recordings": job.recordings, "sessions": job.sessions, "examples_at": job.started,
             "room_hours": round(sum(r["hours"] for r in self.room_negatives()), 1),
         }
         manifest_path.write_text(json.dumps(manifest(job.phrase, job.word, self.language, extra, job.name), indent=2), "utf-8")

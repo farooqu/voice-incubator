@@ -8,11 +8,13 @@ import asyncio
 import json
 import shutil
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import aiohttp
 import pytest
 
 from voice_incubator.server import Options, VoiceIncubatorApp
+from voice_incubator.wake_training import Job
 from voice_incubator.wake_words import RATIO_RIVALS, WakeWords, spoken, trained_from
 from voice_incubator.web import start_web
 
@@ -49,6 +51,62 @@ def custom_word(directory: Path, word_id: str, name: str, cutoff: float, twin: b
 def test_spoken():
     assert spoken("Hey_Tater!") == "hey tater"
     assert spoken("Dr. Brule") == "dr brule"
+
+
+@pytest.mark.skipif(not (ROOT / "models/wake-kaldi-models/en_US-rhasspy/lexicon.db").exists(), reason="needs wake lexicon")
+def test_labeled_wake_training(tmp_path):
+    async def check():
+        port = free_port()
+        app = VoiceIncubatorApp(Options(http_port=port, data_dir=tmp_path))
+        app.calls.settings["keep_audio"] = True
+        call = app.calls.begin("call", {"id": MAC})
+        call.stage("call_start", wake_word="alfred_kitchen", name="Alfred (Kitchen)", phrase="alfred")
+        call.marks.update(detection=1.25, kaldi_wake_start=0.1, kaldi_split=1.1, wake_start=0.2, wake_end=1.0)
+        app.calls.finish(call, "not recognized", audio={"call": b"\0\0" * 32000})
+        rejected = app.calls.begin("call", {"id": MAC})
+        rejected.stage("call_start", wake_word="alfred", name="Alfred")
+        rejected.marks["detection"] = 1.5
+        app.calls.finish(rejected, "wake rejected", audio={"call": b"\0\0" * 24000})
+        app.calls.label(rejected.id, True)
+        label = f"/api/calls/{call.id}/label"
+        trainer = app.wake_training
+        trainer.status = AsyncMock(return_value={})
+        trainer.start = AsyncMock(return_value=Job("id", "alfred", "alfred"))
+        runner = await start_web(app)
+        try:
+            async with aiohttp.ClientSession(f"http://127.0.0.1:{port}") as http:
+                async def examples():
+                    async with http.get("/api/wake_training") as response:
+                        return (await response.json())["sessions"]
+
+                assert (await http.post("/api/wake_training", json={"sessions": ["unknown"]})).status == 400
+                for _ in range(2):
+                    assert (await http.put(label, json={"has_wake_word": False})).status == 200
+                assert app.calls.clear() == 0
+                assert await examples() == {"alfred": {"said": 1, "not_said": 1, "latest": call.labeled_at}}
+                said = [(app.calls.audio_path(rejected.id, "call"), 0, 1.5)]
+                path = app.calls.audio_path(call.id, "call")
+                both = {"said": said, "not_said": [(path, 0, 1.25)]}
+                for body, expected in [
+                    ({"phrase": "Alfred!", "name": "Alfred (Office)", "speakers": [], "sessions": list(both)}, both),
+                    ({"phrase": "Alfred", "sessions": ["said"]}, {"said": said}),
+                    ({"phrase": "Alfred", "sessions": ["not_said"]}, {"not_said": both["not_said"]}),
+                    ({"phrase": "Alfred"}, {}),
+                    ({"phrase": "Hey Tester", "sessions": list(both)}, {}),
+                ]:
+                    assert (await http.post("/api/wake_training", json=body)).status == 200
+                    assert trainer.start.await_args.kwargs["sessions"] == expected
+                await http.put(label, json={"has_wake_word": True})
+                assert (await examples())["alfred"]["said"] == 2
+                await http.delete(f"/api/calls/{rejected.id}")
+                await http.post("/api/wake_training", json={"phrase": "Alfred", "sessions": list(both)})
+                assert trainer.start.await_args.kwargs["sessions"] == {"said": [(path, 0.2, 1.0)]}
+                await http.put(label, json={"has_wake_word": None})
+                assert await examples() == {}
+        finally:
+            await runner.cleanup()
+
+    asyncio.run(check())
 
 
 @needs_models

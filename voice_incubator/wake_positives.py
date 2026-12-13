@@ -83,6 +83,27 @@ def _wavs(directory: Path | None) -> list[Path]:
     return sorted(directory.rglob("*.wav"))
 
 
+def session_features(path: Path, start: float, end: float, frames: int) -> np.ndarray | None:
+    """One window ending at the wake boundary. Never read the following command."""
+    samples = int(RATE * CLIP_SECONDS)
+    stop = round(end * RATE)
+    first = max(round(start * RATE), stop - samples)
+    try:
+        with wave.open(str(path), "rb") as wav:
+            if (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1, 2, RATE):
+                return None
+            if not 0 <= first < stop <= wav.getnframes():
+                return None
+            wav.setpos(first)
+            pcm = wav.readframes(stop - first)
+    except (OSError, wave.Error, EOFError):
+        return None
+    if len(pcm) != (stop - first) * 2:
+        return None
+    audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+    return features(np.pad(audio, (samples - audio.size, 0)))[-frames:]
+
+
 def recordings(paths: list[Path]) -> list[np.ndarray]:
     """The usable recordings among ``paths`` (.wav files, or directories of them)."""
     found = []

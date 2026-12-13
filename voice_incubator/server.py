@@ -11,7 +11,7 @@ import re
 import socket
 import time
 import wave
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -2839,6 +2839,7 @@ class VoiceIncubatorApp:
             "call_start",
             wake_word=session.call.wake_word,
             name=word.name if word is not None else None,
+            phrase=word.phrases[0] if word and word.phrases else None,
             **detection,
             preroll=round(session.call.preroll_bytes / BYTE_RATE, 3),
             aec_preroll=round(session.call.aec_preroll_bytes / BYTE_RATE, 3),
@@ -4819,13 +4820,46 @@ class VoiceIncubatorApp:
             return []
         return [_profile_json(name, p) for name, p in sorted(self.speakers.profiles.speakers.items())]
 
-    async def train_wake_word(self, phrase: Any, speakers: list[str] | None = None, name: Any = None):
+    def labeled_wakes(self) -> Iterator[tuple[str, str, float, tuple[Path, float, float]]]:
+        """Spoken phrase, label, labeling time and audio window, across speakers."""
+        words = self.wake_words.scan()
+        for session, entry in self.calls.labeled.items():
+            wake = entry.get("wake")
+            if entry["kind"] != "call" or not wake or not wake.get("wake_word") or "call" not in entry["audio"]:
+                continue
+            marks = entry["marks"]
+            start, end = 0.0, marks.get("detection", 0.0)
+            if end <= 0:
+                continue
+            # Prefer the phrase found during recognition, then verification.
+            # A rejected or unverified wake may only have the detector's pre-roll.
+            if entry["has_wake_word"]:
+                if "wake_end" in marks:
+                    start, end = marks.get("wake_start", 0.0), marks["wake_end"]
+                elif "kaldi_split" in marks:
+                    start, end = marks.get("kaldi_wake_start", 0.0), marks["kaldi_split"]
+            if start is None or end is None or start < 0 or end - start < 0.3:
+                continue
+            model = words.get(wake["wake_word"])
+            phrase = wake.get("phrase") or (model.phrases[0] if model and model.phrases else wake.get("name"))
+            path = self.calls.calls_dir / session / entry["audio"]["call"]
+            if path.is_file():
+                label = "said" if entry["has_wake_word"] else "not_said"
+                yield word_id(phrase or wake["wake_word"]), label, entry["labeled_at"], (path, start, end)
+
+    async def train_wake_word(
+        self, phrase: Any, speakers: list[str] | None = None, name: Any = None, *, sessions: tuple[str, ...] = (),
+    ):
         """Train ``phrase``'s wake word with the recordings of ``speakers``
         (None: everyone's), called ``name`` (None: the phrase)."""
-        recordings = {}
-        if self.wake_takes is not None:
-            recordings = self.wake_takes.of(word_id(phrase_of(phrase)), speakers)
-        return await self.wake_training.start(phrase, recordings, name)
+        key = word_id(phrase_of(phrase))
+        recordings = self.wake_takes.of(key, speakers) if self.wake_takes is not None else {}
+        examples = {}
+        if sessions:
+            for word, label, _, clip in self.labeled_wakes():
+                if word == key and label in sessions:
+                    examples.setdefault(label, []).append(clip)
+        return await self.wake_training.start(phrase, recordings, name, sessions=examples)
 
     def trained_here(self, word: str) -> bool:
         found = self.wake_words.get(word)

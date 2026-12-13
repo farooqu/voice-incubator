@@ -72,7 +72,7 @@ def load_config(path: Path, flags, mixednet, modes) -> dict:
 
 
 def write_mmaps(source: Path, target: Path, name: str) -> int:
-    """The generated positives (an .npy of equal-length spectrograms) as the
+    """The generated features (an .npy of equal-length spectrograms) as the
     RaggedMmap microWakeWord reads."""
     import numpy as np  # pylint: disable=import-outside-toplevel
     from mmap_ninja.ragged import RaggedMmap  # pylint: disable=import-outside-toplevel
@@ -150,6 +150,18 @@ def main(argv: list[str] | None = None) -> int:
             for negative in job["negatives"]
         ),
     ]
+    # Each label has a fixed share regardless of how many sessions were
+    # collected. Use the positive penalty for Said and the confusable penalty
+    # for Not said. Neither belongs in the validation set.
+    for label, source in job.get("sessions", {}).items():
+        marked = work / label
+        write_mmaps(Path(source), marked / "training", label)
+        said = label == "said"
+        features.append({
+            "features_dir": str(marked), "type": "mmap", "truth": said,
+            "sampling_weight": 1.0, "penalty_weight": job["positive"]["penalty_weight"] if said else 8.0,
+            "truncation_strategy": "truncate_start",
+        })
     settings = {
         "batch_size": job["batch_size"],
         "clip_duration_ms": 1500,
