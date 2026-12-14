@@ -46,7 +46,7 @@ import logging
 import re
 import threading
 import time
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -566,6 +566,7 @@ class Engine:
         """When nothing matched: meaning, then GLiNER (voice_incubator/fallback.py)."""
         self.skill_settings: dict[str, Any] | None = None
         """Each skill's settings (skills.configure); None: as built in."""
+        self.compound_gate = "off"
         self.dynamic: dict[str, list[str]] = {name: [] for name in DYNAMIC_LISTS}
         """Values of the lists the app keeps current: running timers' names."""
         self.entity_area: Any = None
@@ -1111,6 +1112,8 @@ class Engine:
             elif decision.intent.unexplained and self._may_name(decision, compiled, satellite):
                 self._hear_again(decision, recognition, compiled, recognizer, satellite, command_audio, transcriber, "unnamed")
 
+        mode = self.compound_gate if not clause else "off"
+        transcript_match = None
         if decision.command is None and decision.refused is None and decision.doubt is None:
             if transcriber is not None and recognition.tdt_transcript is None:
                 started = time.perf_counter()
@@ -1119,7 +1122,9 @@ class Engine:
             # The keywords and names, on the transcript: a strong speech model
             # may have heard plainly what the CTC evidence only half did.
             if recognition.tdt_transcript and getattr(transcriber, "source", "TDT") != "typed":
-                self._match_transcript(decision, recognition.tdt_transcript, compiled, recognizer, satellite)
+                transcript_match = self._match_transcript(decision, recognition.tdt_transcript, compiled, recognizer, satellite)
+                if mode == "off":
+                    transcript_match = None
             if decision.command is None and decision.refused is None and compiled.heard_triggers is not None and not typed:
                 self._said_trigger(decision, [recognition.tdt_transcript or ""], compiled, satellite)
         # Two commands said together: each on its own, or neither -- never
@@ -1130,12 +1135,23 @@ class Engine:
             # The CTC head heard the joining word as another ("... light *in*
             # set its brightness"), which the transcript, made already, has.
             joined = compound.has_joiner((recognition.tdt_transcript or "").split())
+        gate = None
+        if decision.refused is None and joined and mode in ("evaluate", "enabled"):
+            started = time.perf_counter()
+            reason = compound.evidence(decision, recognition, transcript_match, recognizer, compiled.heard_triggers)
+            gate = {"mode": mode, "reason": reason, "skip": reason == "none"}
+            recognition.timings["gate"] = time.perf_counter() - started
+        del transcript_match  # Release the transcript's frame arrays before trying clauses or fallback.
         if decision.refused is None and joined:
-            if clause or not self._compound(decision, recognition, log_probs, frame_seconds, command_audio, satellite, transcriber):
+            skip = gate and gate["skip"] and mode == "enabled"
+            if clause or skip or not self._compound(decision, recognition, log_probs, frame_seconds, command_audio, satellite, transcriber):
                 if decision.command is not None:
-                    decision.compound = {"half": decision.command.id}
+                    decision.compound = {**(decision.compound or {}), "half": decision.command.id}
                 decision.command, decision.behavior, decision.intent, decision.slots = None, None, None, {}
                 decision.compound = {**(decision.compound or {}), "split": False}
+            if gate:
+                assert decision.compound is not None
+                decision.compound["gate"] = gate
         if clause:
             decision.recognition = to_json(recognition)
             decision.timings = dict(recognition.timings)
@@ -1263,38 +1279,65 @@ class Engine:
         spotted = recognition.spotting.words
         words = [w.text for w in spotted]
         started = time.perf_counter()
+        work = {"audio": 0, "text": 0, "repairs": 0}
+        seconds: dict[str, float] = {}
+
+        def text_clauses(texts: list[str]) -> list[Decision]:
+            before = time.perf_counter()
+            clauses = [self.recognize_text(text, satellite, clause=True) for text in texts]
+            _took(seconds, "text", before)
+            work["text"] += 1
+            return clauses
+
+        def clean(text: str) -> Decision | None:
+            before = time.perf_counter()
+            found = self.recognize_text(text, satellite, clause=True)
+            _took(seconds, "repairs", before)
+            work["repairs"] += 1
+            ok = found.command is not None and found.intent is not None and not found.intent.unexplained
+            return found if ok else None
+
         try:
             for start, end in compound.splits(words):
                 texts = [" ".join(words[:start]), " ".join(words[end:])]
                 if typed:
-                    clauses = [self.recognize_text(text, satellite, clause=True) for text in texts]
+                    clauses = text_clauses(texts)
                 else:
                     cut, resume = spotted[start].start, spotted[end - 1].end + 1
                     samples = int(round(frame_seconds * SAMPLE_RATE))
                     audio = [command_audio[: cut * samples], command_audio[resume * samples :]]
                     if min(len(a) for a in audio) < SAMPLE_RATE // 10:
                         continue  # no audio to hear one in (evidence made from text)
+                    before = time.perf_counter()
                     clauses = [
                         self.decide(log_probs[:cut], frame_seconds, audio[0], satellite, heard_by, clause=True),
                         self.decide(log_probs[resume:], frame_seconds, audio[1], satellite, heard_by, clause=True),
                     ]
-                if self._both(decision, clauses, texts, " ".join(words[start:end]), satellite):
+                    _took(seconds, "audio", before)
+                    work["audio"] += 1
+                    for clause in clauses:
+                        if "tdt" in clause.timings:
+                            seconds["tdt"] = seconds.get("tdt", 0.0) + clause.timings["tdt"]
+                if self._both(decision, clauses, texts, " ".join(words[start:end]), clean):
                     return True
             if typed or not recognition.tdt_transcript:
                 return False
             heard = recognition.tdt_transcript.split()
             for start, end in compound.splits(heard):
                 texts = [" ".join(heard[:start]), " ".join(heard[end:])]
-                clauses = [self.recognize_text(text, satellite, clause=True) for text in texts]
-                if self._both(decision, clauses, texts, " ".join(heard[start:end]), satellite):
+                clauses = text_clauses(texts)
+                if self._both(decision, clauses, texts, " ".join(heard[start:end]), clean):
                     assert decision.compound is not None
                     decision.compound["from"] = "transcript"
                     return True
             return False
         finally:
             recognition.timings["compound"] = time.perf_counter() - started
+            # Included in compound, not additional entries in the session total.
+            decision.compound = {**(decision.compound or {}), "attempts": work,
+                                 "seconds": {k: round(v, 4) for k, v in seconds.items()}}
 
-    def _both(self, decision: Decision, clauses: list[Decision], texts: list[str], joiner: str, satellite: Satellite) -> bool:
+    def _both(self, decision: Decision, clauses: list[Decision], texts: list[str], joiner: str, clean: Callable[[str], Decision | None]) -> bool:
         """Two clauses as two commands into ``decision`` (``_compound``);
         whether they are. A first that is none borrows the second's last
         words; a second that names nothing -- or is none -- is about what
@@ -1307,17 +1350,14 @@ class Engine:
         assert compiled is not None
         said = [(c.transcript or t).split() for c, t in zip(clauses, texts)]
 
-        def clean(text: str) -> Decision | None:
-            found = self.recognize_text(text, satellite, clause=True)
-            ok = found.command is not None and found.intent is not None and not found.intent.unexplained
-            return found if ok else None
-
         borrowed = None
         if clauses[0].command is None:
             borrowed = "first"
             clauses[0] = next(filter(None, map(clean, compound.borrowings(said[0], said[1], "first"))), clauses[0])
         first = clauses[0]
-        if first.command is not None and _named(first) and (clauses[1].command is None or not _named(clauses[1])):
+        if first.command is None:
+            return False  # No repair of the second can make a pair.
+        if _named(first) and (clauses[1].command is None or not _named(clauses[1])):
             names, devices = compiled.data.get("names") or {}, compiled.devices
             text = " ".join(said[1])
             readings = [
@@ -1333,7 +1373,7 @@ class Engine:
             borrowed = "second"
             clauses[1] = next(filter(None, map(clean, compound.borrowings(said[0], said[1], "second"))), clauses[1])
         second = clauses[1]
-        if first.command is None or second.command is None:
+        if second.command is None:
             return False
         decision.command, decision.behavior, decision.intent = first.command, first.behavior, first.intent
         decision.slots, decision.matched_by, decision.text_from_tdt = first.slots, first.matched_by, first.text_from_tdt
@@ -1609,7 +1649,7 @@ class Engine:
 
     def _match_transcript(
         self, decision: Decision, transcript: str, compiled: Compiled, recognizer: Recognizer, satellite: Satellite
-    ) -> None:
+    ) -> Recognition:
         """Nothing matched in the audio: the same matcher on the TDT or STT
         transcript, as typed text is matched ("Unlock front door." from Home
         Assistant Cloud, where the CTC head heard "front door" too poorly)."""
@@ -1633,6 +1673,7 @@ class Engine:
             "unspellable": unspellable,
             "seconds": round(time.perf_counter() - started, 4),
         }
+        return heard
 
     def fit_devices(self, decision: Decision, compiled: Compiled, satellite: Satellite) -> dict[str, Any] | None:
         """The devices a command names, by the names heard and where each is

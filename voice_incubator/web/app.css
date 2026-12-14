@@ -156,6 +156,8 @@ h2.row { gap: 8px; align-items: center; }
 .kv > div:nth-child(odd) { color: var(--muted); }
 .wake-satellites { grid-template-columns: max-content minmax(0, 1fr); align-items: center; }
 .wake-satellites .row { min-width: 0; }
+.recognition-times { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; max-width: 32em; font-variant-numeric: tabular-nums; }
+.recognition-times > :nth-child(even) { text-align: right; }
 
 .stage { border-left: 3px solid var(--line); padding: 4px 0 4px 12px; margin: 8px 0; }
 .stage.ok { border-left-color: var(--ok); }
@@ -214,6 +216,8 @@ details.step.warn .step-icon .icon, details.step.warn .step-status { color: var(
 .step-body details.raw { margin-top: 6px; }
 @media (max-width: 640px) {
   .step-body { margin-left: 4px; }
+  .step-body .recognition-kv { display: block; overflow-wrap: anywhere; }
+  .recognition-kv > div:nth-child(odd) { margin-top: 8px; }
 }
 /* A panel that opens: its title is the summary. */
 details.fold > summary { list-style: none; display: flex; align-items: center; gap: 6px; color: inherit; font-size: inherit; }
