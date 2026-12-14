@@ -139,6 +139,21 @@ def test_typed(engine, text, commands):
     assert heard(engine.recognize_text(text, office)) == commands
 
 
+def test_no_second_repairs_without_a_first_command(engine, monkeypatch):
+    engine, office = engine
+    attempts = []
+    borrow = compound.borrowings
+
+    def track(first, second, which):
+        attempts.append(which)
+        return borrow(first, second, which)
+
+    monkeypatch.setattr(compound, "borrowings", track)
+    decision = engine.recognize_text("the earth and the moon", office)
+    assert attempts == ["first"]
+    assert not heard(decision) and decision.fallback is None
+
+
 class Stt:
     """An STT entity's place: says what it is told to."""
 

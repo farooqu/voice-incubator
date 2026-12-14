@@ -1317,7 +1317,9 @@ class Engine:
             borrowed = "first"
             clauses[0] = next(filter(None, map(clean, compound.borrowings(said[0], said[1], "first"))), clauses[0])
         first = clauses[0]
-        if first.command is not None and _named(first) and (clauses[1].command is None or not _named(clauses[1])):
+        if first.command is None:
+            return False  # No repair of the second can make a pair.
+        if _named(first) and (clauses[1].command is None or not _named(clauses[1])):
             names, devices = compiled.data.get("names") or {}, compiled.devices
             text = " ".join(said[1])
             readings = [
@@ -1333,7 +1335,7 @@ class Engine:
             borrowed = "second"
             clauses[1] = next(filter(None, map(clean, compound.borrowings(said[0], said[1], "second"))), clauses[1])
         second = clauses[1]
-        if first.command is None or second.command is None:
+        if second.command is None:
             return False
         decision.command, decision.behavior, decision.intent = first.command, first.behavior, first.intent
         decision.slots, decision.matched_by, decision.text_from_tdt = first.slots, first.matched_by, first.text_from_tdt
