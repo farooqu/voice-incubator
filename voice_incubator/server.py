@@ -1414,6 +1414,7 @@ class VoiceIncubatorApp:
             return
         settings = self.store.settings
         engine.recognizer_choice = "kaldi" if settings.get("recognizer") == "kaldi" else "parakeet"
+        engine.compound_gate = settings.get("compound_gate", "off")
         engine.pronunciations = {str(w): [str(p) for p in prons] for w, prons in (self.store.pronunciations or {}).items() if prons}
         if engine.kaldi is not None:
             engine.kaldi.max_cost = float(settings.get("kaldi_max_cost", kaldi_mode.MAX_COST))

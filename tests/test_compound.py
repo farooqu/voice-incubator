@@ -5,8 +5,11 @@ command alone borrowing from the other, both or neither -- typed, and said
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
@@ -133,10 +136,58 @@ ROUTES = [
 ]
 
 
+@pytest.mark.parametrize("mode", ["off", "enabled"])
 @pytest.mark.parametrize(("text", "commands"), ROUTES)
-def test_typed(engine, text, commands):
+def test_typed(engine, text, commands, mode, monkeypatch):
     engine, office = engine
-    assert heard(engine.recognize_text(text, office)) == commands
+    monkeypatch.setattr(engine, "compound_gate", mode)
+    decision = engine.recognize_text(text, office)
+    assert heard(decision) == commands
+    if len(commands) == 1 or mode == "off":
+        assert "gate" not in decision.timings
+
+
+def test_gate_setting(tmp_path):
+    from adapt_ctc.config import ConfigError  # pylint: disable=import-outside-toplevel
+    from voice_incubator.server import VoiceIncubatorApp  # pylint: disable=import-outside-toplevel
+    from voice_incubator.store import Store  # pylint: disable=import-outside-toplevel
+    from voice_incubator.web import Api  # pylint: disable=import-outside-toplevel
+
+    app = SimpleNamespace(engine=SimpleNamespace(kaldi=None), store=Store(tmp_path), _kaldi_wake=lambda: ([], {}))
+    app.configure_recognizer = lambda: VoiceIncubatorApp.configure_recognizer(app)
+    api = Api(app)
+
+    def save(mode):
+        asyncio.run(api.put_settings(SimpleNamespace(json=AsyncMock(return_value={"compound_gate": mode}))))
+
+    with pytest.raises(ConfigError):
+        save("invalid")
+    for mode in ("evaluate", "enabled", "off"):
+        save(mode)
+        assert app.engine.compound_gate == mode
+        saved = Store(tmp_path)
+        saved.load_extras()
+        assert saved.settings.get("compound_gate", "off") == mode
+
+
+def test_gate_only_skips_when_enabled(engine, monkeypatch):
+    engine, office = engine
+    assert engine.compound_gate == "off"
+    for mode in ("evaluate", "enabled"):
+        monkeypatch.setattr(engine, "compound_gate", mode)
+        decision = engine.recognize_text("the earth and the moon", office)
+        assert decision.to_json()["compound"]["gate"] == {"mode": mode, "reason": "none", "skip": True}
+        assert ("compound" in decision.timings) == (mode == "evaluate")
+        assert not heard(decision) and decision.compound["split"] is False and decision.fallback is None
+
+
+def test_evaluation_keeps_a_pair_the_gate_would_miss(engine, monkeypatch):
+    engine, office = engine
+    monkeypatch.setattr(engine, "compound_gate", "evaluate")
+    monkeypatch.setattr(compound, "evidence", lambda *_: "none")
+    decision = engine.recognize_text("turn off the kitchen and bedroom lights", office)
+    assert heard(decision) == [("turn_off_place", ["kitchen"]), ("turn_off_place", ["bedroom"])]
+    assert decision.compound["gate"]["skip"] and decision.then is not None
 
 
 def test_no_second_repairs_without_a_first_command(engine, monkeypatch):
@@ -172,6 +223,19 @@ class Stt:
 
     def transcribe_words(self, audio):
         return self.text, None
+
+
+def test_gate_keeps_evidence_only_in_the_transcript(engine, monkeypatch):
+    from adapt_ctc.text import spoken_words  # pylint: disable=import-outside-toplevel
+
+    engine, office = engine
+    monkeypatch.setattr(engine, "compound_gate", "enabled")
+    log_probs, _ = engine.model.vocab.text_log_probs(spoken_words("the earth and the moon", "en")[0])
+    text, commands = ROUTES[0]
+    decision = engine.decide(log_probs, engine.model.frame_seconds, np.zeros(0, dtype=np.float32), office, Stt(text))
+    assert heard(decision) == commands
+    assert not decision.compound["gate"]["skip"]
+    assert decision.compound["from"] == "transcript"
 
 
 def test_the_transcript_splits_what_the_audio_misheard(engine):
@@ -230,7 +294,8 @@ def test_its_is_what_the_first_named_whatever_commands_there_are():
         ("Turn off the lights and the TV.", ROUTES[3][1]),
     ],
 )
-def test_said(engine, text, commands):
+@pytest.mark.parametrize("mode", ["off", "enabled"])
+def test_said(engine, text, commands, mode, monkeypatch):
     """Said, each clause is matched on its own stretch of the audio."""
     from voice_incubator.tts import Speech  # pylint: disable=import-outside-toplevel
 
@@ -238,11 +303,10 @@ def test_said(engine, text, commands):
         pytest.skip("no Piper voice")
     engine, office = engine
     speech = Speech(KRISTIN, ROOT / "models", synthesis=lambda: {"noise_scale": 0.0, "noise_w_scale": 0.0})
-    import asyncio  # pylint: disable=import-outside-toplevel
-
     asyncio.run(speech.use(KRISTIN))
     pcm = speech.synthesize(text)
     audio = np.frombuffer(bytes(int(0.3 * 32000)) + pcm, dtype="<i2").astype(np.float32) / 32768
+    monkeypatch.setattr(engine, "compound_gate", mode)
     assert heard(engine.recognize_command(audio, office)) == commands
 
 

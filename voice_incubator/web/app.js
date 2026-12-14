@@ -2935,6 +2935,10 @@ function fillSpeechPanel(panel, voices) {
   const globalVoice = voicePicker(globalTts, settings.tts_voice, undefined, globalTtsLanguage);
   const globalSttAudio = sttAudioSelect(settings.stt_audio);
   const globalSttRuns = sttRunsSelect(!!settings.stt_always);
+  const gate = state.status?.compound_commands ? h("select", {},
+    h("option", { value: "off" }, "Off"),
+    h("option", { value: "evaluate", selected: settings.compound_gate === "evaluate" }, "Evaluate only"),
+    h("option", { value: "enabled", selected: settings.compound_gate === "enabled" }, "Enabled")) : null;
   const models = (state.status && state.status.tdt_models) || [];
   const tdtModel = h("select", {}, models.map((m) => h("option", { value: m.id, selected: ((state.status && state.status.tdt_choice) || "own") === m.id, disabled: !m.available },
     `${m.name} — ${m.detail}${m.available ? "" : " (not installed)"}`)));
@@ -2953,6 +2957,7 @@ function fillSpeechPanel(panel, voices) {
     state.status && state.status.tdt_status ? h("div", { class: "notice info" }, state.status.tdt_status) : null,
     kaldi ? field("Commands heard by", recognizer, "Parakeet hears every way of saying a command. Kaldi hears only example sentences and Home Assistant's sentence triggers, word for word: free text only from a value list named as its slot, no questions, nothing when not one of them. Commands it can't hear say so on their pages.") : null,
     kaldi && kaldi.chosen ? kaldiState(kaldi) : null,
+    gate ? field("Compound command screening", gate, "Off checks every possible split as usual. Evaluate only shows what screening would skip in Sessions. Enabled skips checks with little command evidence. This can miss two commands spoken together.") : null,
     h("div", { class: "row" },
       field("Speech-to-text", globalStt), field("Language", globalSttLanguage),
       ...withSttEntity(globalStt, null, field("Audio", globalSttAudio, STT_AUDIO_HINT), field("Runs", globalSttRuns, STT_RUNS_HINT)),
@@ -2964,6 +2969,7 @@ function fillSpeechPanel(panel, voices) {
             stt_language: languageValue(globalSttLanguage), tts_language: languageValue(globalTtsLanguage), tdt_model: tdtModel.value,
             stt_audio: globalSttAudio.value === "agc" ? null : globalSttAudio.value,
             stt_always: sttRunsValue(globalSttRuns),
+            ...(gate ? { compound_gate: gate.value } : {}),
             ...(kaldi ? { recognizer: recognizer.value } : {}),
           });
           await refreshStatus(); toast("Saved"); pageSettings();
@@ -4685,23 +4691,37 @@ function sttStatus(stt) {
   return "not asked: its words weren't needed";
 }
 
+function gateDetails(gate, matched) {
+  const reasons = { command: "Possible command", match: "Matching command words", name: "Recognized a name",
+    example: "Example or sentence trigger", uncertain: "Incomplete evidence", none: "Too little evidence of a command" };
+  const evaluating = gate.mode === "evaluate";
+  const missed = evaluating && gate.skip && matched;
+  const result = gate.skip ? (evaluating ? "Would skip" : "Skipped compound check") : "Kept compound check";
+  return [h("div", {}, "Evidence gate"), h("div", { class: missed ? "notice warn small" : "small" },
+    h("strong", {}, evaluating ? "Evaluate only" : "Enabled", missed ? " · False negative" : ""),
+    ` · ${result}. ${reasons[gate.reason]}.`,
+    missed ? h("div", {}, "The check still ran and recognized both commands.") : null)];
+}
+
 function recognitionDetails(rec) {
   const t = rec.timings || {};
   const c = rec.compound || {};
-  const labels = { sentence: "Sentence recognition", spotting: "Keyword spotting", matching: "Matching", examples: "Examples",
-    stt: rec.stt?.streamed ? "Wait for streamed text" : "STT", tdt: "TDT", compound: "Compound check" };
+  const labels = { evidence: "Text preparation", acoustic: "Acoustic model", sentence: "Sentence recognition", spotting: "Keyword spotting", matching: "Matching", examples: "Examples",
+    stt: rec.stt?.streamed ? "Wait for streamed text" : "STT", tdt: "TDT", gate: "Gate evaluation", compound: "Compound check" };
   const parts = { audio: "Audio splits", text: "Text splits", repairs: "Repairs" };
   return [
     t.compound !== undefined ? [h("div", {}, "Compound"), h("div", { class: "small" },
-      rec.then ? "Recognized both commands." : "No pair of commands matched.",
-      c.attempts ? h("details", {}, h("summary", {}, `Included in ${took(t.compound)}`),
+      rec.then ? (c.texts || []).map(text => h("div", {}, quoted(text))) : "No pair of commands matched.",
+      c.attempts && Object.values(c.attempts).some(Boolean) ? h("details", {}, h("summary", {}, `Included in ${took(t.compound)}`),
         Object.entries(parts).filter(([key]) => c.attempts[key]).map(([key, label]) =>
           h("div", {}, `${label}: ${c.attempts[key]} · ${took(c.seconds[key])}`,
             key === "audio" && c.seconds.tdt !== undefined ? ` (including ${took(c.seconds.tdt)} for transcription)` : null))) : null)] : null,
+    c.gate ? gateDetails(c.gate, !!rec.then) : null,
     h("div", {}, "Timing"), h("div", { class: "small" },
       h("div", { class: "recognition-times" }, Object.entries(t).filter(([k]) => k !== "acoustic+placement").map(([k, v]) =>
-        [h("span", {}, labels[k] || k), h("span", {}, recognitionDuration(v))])),
-      t["acoustic+placement"] !== undefined ? h("div", { class: "muted" }, `Command starts accounts for another ${took(t["acoustic+placement"])}.`) : null),
+        [h("span", {}, labels[k] || k), h("span", {}, recognitionDuration(v))]),
+        Object.keys(t).length ? [h("strong", {}, "Timed work"), h("strong", {}, took(recognitionTotal(t)))] : null),
+      t["acoustic+placement"] !== undefined ? h("div", { class: "muted" }, `“Command starts” includes ${took(t["acoustic+placement"])} separately.`) : null),
   ];
 }
 
@@ -4718,7 +4738,7 @@ function renderRecognition(rec) {
     (m.notes || []).map((n) => h("div", { class: "small muted" }, n))));
   const rejected = (r.rejected || []).slice().sort((a, b) => (b.heard_groups || 0) - (a.heard_groups || 0));
   return h("div", {},
-    h("div", { class: "kv" },
+    h("div", { class: "kv recognition-kv" },
       h("div", {}, heardLabels(rec).ctc), h("div", {}, r.transcript || "—"),
       r.tdt_transcript || !rec.stt ? [h("div", {}, heardLabels(rec).text), h("div", {}, r.tdt_transcript || h("span", { class: "muted" }, "not run"))] : null,
       rec.sentence && rec.sentence.recognizer === "kaldi" ? kaldiRows(rec.sentence) : null,
@@ -4766,7 +4786,7 @@ function renderRecognition(rec) {
           rec.fallback.llm.said ? h("div", { class: "muted" }, `it said: ${rec.fallback.llm.said}`) : null,
         ]) : null) : null,
     rec.hint ? h("div", { class: "notice info" }, rec.hint.text, h("div", { class: "small muted" }, `hint from ${rec.hint.source || "nothing"}`, rec.hint.similarity !== undefined ? ` · similarity ${rec.hint.similarity} vs ${rec.hint.next_similarity} (${rec.hint.next})` : "")) : null,
-    h("h3", {}, `Matched (${(r.matches || []).length})`),
+    h("h3", {}, `${rec.then ? "Whole sentence matches" : "Matched"} (${(r.matches || []).length})`),
     matchRows.length ? matchRows : h("p", { class: "muted" }, "Nothing matched."),
     h("details", {}, h("summary", {}, `Why the other ${rejected.length} didn't match`),
       ...rejected.map((x) => h("div", { class: "stage" },
@@ -4805,15 +4825,20 @@ function took(seconds) {
 const inTime = (seconds) => (took(seconds) ? `, in ${took(seconds)}` : "");
 
 function recognitionDuration(seconds) {
+  if (seconds === 0) return "<0.1 ms";
   return seconds > 0 && seconds < 0.001 ? `${num(seconds * 1000, 1)} ms` : took(seconds);
 }
 
 // Recognition's own time (the acoustic model and placing the command are the
 // Command starts step's), and the speech model's part of it: TDT, or the STT
 // entity (STT that always runs: what it was waited for).
+function recognitionTotal(timings) {
+  return Object.entries(timings).filter(([k]) => k !== "acoustic+placement").reduce((sum, [, v]) => sum + Number(v || 0), 0);
+}
+
 function recognitionTime(d) {
   const timings = d.timings || {};
-  const total = Object.entries(timings).filter(([k]) => k !== "acoustic+placement").reduce((sum, [, v]) => sum + Number(v || 0), 0);
+  const total = recognitionTotal(timings);
   const model = timings.stt !== undefined ? `${d.stt?.streamed ? "streamed STT wait" : "STT"} ${recognitionDuration(timings.stt)}` : timings.tdt !== undefined ? `TDT ${took(timings.tdt)}` : "";
   const parts = [model, timings.compound !== undefined ? `compound ${took(timings.compound)}` : ""].filter(Boolean);
   return Object.keys(timings).length ? `, in ${took(total)}${parts.length ? ` (${parts.join(" · ")})` : ""}` : "";
@@ -4997,7 +5022,8 @@ function stepRow(stage, before, speechEnd, extra) {
         Number.isFinite(speechEnd) && Number.isFinite(stage.at) && at >= speechEnd
           ? h("span", { class: "step-after-speech" }, `+${(at - speechEnd).toFixed(2)} s`) : null),
       h("span", { class: "step-icon" }, icon(STEP_ICONS[stage.stage] || "mdi:circle-medium", "", null)),
-      h("span", { class: "step-text" }, h("span", { class: "step-title" }, glance.title), glance.line ? h("span", { class: "step-line" }, glance.line) : null),
+      h("span", { class: "step-text" }, h("span", { class: "step-title" }, glance.title), glance.line ? h("span", { class: "step-line" }, glance.line) : null,
+        stage.then && stage.compound?.gate?.skip ? h("span", { class: "badge warn" }, "Gate would skip") : null),
       status ? icon(status[0], "step-status", status[1]) : h("span", { class: "step-status" })),
     h("div", { class: "step-body" },
       stepDetails(stage),

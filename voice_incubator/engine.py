@@ -566,6 +566,7 @@ class Engine:
         """When nothing matched: meaning, then GLiNER (voice_incubator/fallback.py)."""
         self.skill_settings: dict[str, Any] | None = None
         """Each skill's settings (skills.configure); None: as built in."""
+        self.compound_gate = "off"
         self.dynamic: dict[str, list[str]] = {name: [] for name in DYNAMIC_LISTS}
         """Values of the lists the app keeps current: running timers' names."""
         self.entity_area: Any = None
@@ -1111,6 +1112,8 @@ class Engine:
             elif decision.intent.unexplained and self._may_name(decision, compiled, satellite):
                 self._hear_again(decision, recognition, compiled, recognizer, satellite, command_audio, transcriber, "unnamed")
 
+        mode = self.compound_gate if not clause else "off"
+        transcript_match = None
         if decision.command is None and decision.refused is None and decision.doubt is None:
             if transcriber is not None and recognition.tdt_transcript is None:
                 started = time.perf_counter()
@@ -1119,7 +1122,9 @@ class Engine:
             # The keywords and names, on the transcript: a strong speech model
             # may have heard plainly what the CTC evidence only half did.
             if recognition.tdt_transcript and getattr(transcriber, "source", "TDT") != "typed":
-                self._match_transcript(decision, recognition.tdt_transcript, compiled, recognizer, satellite)
+                transcript_match = self._match_transcript(decision, recognition.tdt_transcript, compiled, recognizer, satellite)
+                if mode == "off":
+                    transcript_match = None
             if decision.command is None and decision.refused is None and compiled.heard_triggers is not None and not typed:
                 self._said_trigger(decision, [recognition.tdt_transcript or ""], compiled, satellite)
         # Two commands said together: each on its own, or neither -- never
@@ -1130,12 +1135,23 @@ class Engine:
             # The CTC head heard the joining word as another ("... light *in*
             # set its brightness"), which the transcript, made already, has.
             joined = compound.has_joiner((recognition.tdt_transcript or "").split())
+        gate = None
+        if decision.refused is None and joined and mode in ("evaluate", "enabled"):
+            started = time.perf_counter()
+            reason = compound.evidence(decision, recognition, transcript_match, recognizer, compiled.heard_triggers)
+            gate = {"mode": mode, "reason": reason, "skip": reason == "none"}
+            recognition.timings["gate"] = time.perf_counter() - started
+        del transcript_match  # Release the transcript's frame arrays before trying clauses or fallback.
         if decision.refused is None and joined:
-            if clause or not self._compound(decision, recognition, log_probs, frame_seconds, command_audio, satellite, transcriber):
+            skip = gate and gate["skip"] and mode == "enabled"
+            if clause or skip or not self._compound(decision, recognition, log_probs, frame_seconds, command_audio, satellite, transcriber):
                 if decision.command is not None:
                     decision.compound = {**(decision.compound or {}), "half": decision.command.id}
                 decision.command, decision.behavior, decision.intent, decision.slots = None, None, None, {}
                 decision.compound = {**(decision.compound or {}), "split": False}
+            if gate:
+                assert decision.compound is not None
+                decision.compound["gate"] = gate
         if clause:
             decision.recognition = to_json(recognition)
             decision.timings = dict(recognition.timings)
@@ -1633,7 +1649,7 @@ class Engine:
 
     def _match_transcript(
         self, decision: Decision, transcript: str, compiled: Compiled, recognizer: Recognizer, satellite: Satellite
-    ) -> None:
+    ) -> Recognition:
         """Nothing matched in the audio: the same matcher on the TDT or STT
         transcript, as typed text is matched ("Unlock front door." from Home
         Assistant Cloud, where the CTC head heard "front door" too poorly)."""
@@ -1657,6 +1673,7 @@ class Engine:
             "unspellable": unspellable,
             "seconds": round(time.perf_counter() - started, 4),
         }
+        return heard
 
     def fit_devices(self, decision: Decision, compiled: Compiled, satellite: Satellite) -> dict[str, Any] | None:
         """The devices a command names, by the names heard and where each is

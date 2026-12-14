@@ -8,6 +8,11 @@ own stretch of the audio, as a command alone would be (typed, on its own
 words). Only when the whole doesn't explain it, so "add apples and bananas
 to the shopping list" and "play rock and roll" stay one.
 
+The optional ``compound_gate`` setting screens only these split attempts.
+Off by default, ``evaluate`` records what ``evidence`` would skip alongside
+what actually matched. ``enabled`` skips the search when neither reading
+suggests a command. It can miss a pair only recognizable on separate audio.
+
 A clause that is no command alone borrows from the other (``borrowings``):
 
 - the first, the second's last words -- "turn off the kitchen | and bedroom
@@ -36,7 +41,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import languages
+from adapt_ctc.text import sentence_key
+
+from . import languages, triggers
 
 
 def joiners() -> tuple[str, ...]:
@@ -90,6 +97,31 @@ def splits(words: list[str]) -> list[tuple[int, int]]:
                 break
         i += 1
     return out
+
+
+def evidence(decision: Any, audio: Any, transcript: Any, recognizer: Any, heard_triggers: Any) -> str:
+    """Keep trying when either reading suggests even one command: the two
+    halves may share their action or target. One required group alone can
+    be just a question word. Don't ask for another reading to decide."""
+    if decision.command or decision.doubt or decision.skipped:
+        return "command"
+    if (decision.transcript_pass or {}).get("unspellable") or not audio.spotting.words:
+        return "uncertain"
+    for reading in (audio, transcript):
+        if reading is None:
+            continue
+        if reading.matches or any(r.spans or r.heard_groups >= 2 for r in reading.rejected):
+            return "match"
+        if any(m.kind == "name" for hit in reading.spotting.hits if hit.heard for m in hit.meanings):
+            return "name"
+    # Examples and sentence triggers may have no keywords at all.
+    for text in dict.fromkeys((audio.transcript, audio.tdt_transcript)):
+        words = (text or "").split()
+        for start, end in splits(words):
+            for clause in (" ".join(words[:start]), " ".join(words[end:])):
+                if sentence_key(clause, recognizer.config.language) in recognizer.examples or triggers.match(heard_triggers, clause):
+                    return "example"
+    return "none"
 
 
 def borrowings(first: list[str], second: list[str], which: str) -> list[str]:

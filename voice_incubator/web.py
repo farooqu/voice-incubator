@@ -287,6 +287,7 @@ class Api:
                 "tdt_models": app.tdt_models(),
                 "tdt_choice": app.tdt_choice(),
                 "language": app.language.to_json(),
+                "compound_commands": app.language.compound is not None,
                 "fallback": app.fallback_status(),
                 "agent": app.agent_status(),
                 "tdt_status": app.tdt_status,
@@ -1462,6 +1463,8 @@ class Api:
     async def put_settings(self, request: web.Request) -> web.Response:
         body = await request.json()
         settings = self.app.store.settings
+        if "compound_gate" in body and body["compound_gate"] not in ("off", "evaluate", "enabled"):
+            raise ConfigError("compound_gate: off, evaluate or enabled")
         if "keep_audio" in body:
             settings["keep_audio"] = bool(body["keep_audio"])
         if "home" in body:
@@ -1676,6 +1679,12 @@ class Api:
                 settings.pop("satellite_addresses", None)
             self.app.store.save_settings()
             self.app.follow_addresses()
+        if "compound_gate" in body:
+            if body["compound_gate"] == "off":
+                settings.pop("compound_gate", None)
+            else:
+                settings["compound_gate"] = body["compound_gate"]
+            self.app.configure_recognizer()
         self.app.store.save_settings()
         return web.json_response(settings)
 

@@ -214,6 +214,8 @@ details.step.warn .step-icon .icon, details.step.warn .step-status { color: var(
 .step-body details.raw { margin-top: 6px; }
 @media (max-width: 640px) {
   .step-body { margin-left: 4px; }
+  .step-body .recognition-kv { display: block; overflow-wrap: anywhere; }
+  .recognition-kv > div:nth-child(odd) { margin-top: 8px; }
 }
 /* A panel that opens: its title is the summary. */
 details.fold > summary { list-style: none; display: flex; align-items: center; gap: 6px; color: inherit; font-size: inherit; }
