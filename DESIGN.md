@@ -756,7 +756,9 @@ pick or its cutoff changes -- never during a call, since clearing stops the
 detector's microphone. The firmware has six model slots and says so in
 `HELLO` (`model_slots`): "stop" while a timer rings, and up to five wake
 words. Older firmware has four, so it gets the first three compatible wake
-words. No VAD gate is pushed (below).
+words. The Wake words page shows the models pushed to each connected
+satellite, and the configured list while it is offline. No VAD gate is
+pushed (below).
 
 The device reports the model's id as the wake word, which decides which
 verifier, second opinion and placement phrases apply (`voice_incubator/wake_words.py`).

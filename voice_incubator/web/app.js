@@ -4138,7 +4138,7 @@ async function pageWakeWords(query) {
 
   // Built-in words, the ones in use or changed, and custom ones that match
   // the filter: hundreds of custom words make a long page.
-  const using = (id) => sats.filter((s) => ((s.wake_words || []).length ? s.wake_words : preferred).includes(id));
+  const using = (id) => sats.filter((s) => s.wake_words_used.includes(id));
   const opened = new Set(params.get("word") ? [params.get("word")] : []);
   const filter = wake.wake_words.length > 12 ? h("input", { type: "search", placeholder: `Filter ${wake.wake_words.length} wake words`, style: "max-width:260px" }) : null;
   const list = h("div", { class: "list" });

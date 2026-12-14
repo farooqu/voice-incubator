@@ -1343,7 +1343,7 @@ class Api:
                     "wake_words": stored.get("wake_words"),
                     "icon": stored.get("icon"),
                     "wake_words_used": (
-                        session.wake_words if session and session.wake_words else app.satellite_wake_words(key)
+                        session.wake_words if session and session.writer is not None else app.satellite_wake_words(key)
                     ),
                     "model_slots": (session.device.model_slots if session else None),
                     # What it is, from its HELLO (PROTOCOL.md): absent offline.

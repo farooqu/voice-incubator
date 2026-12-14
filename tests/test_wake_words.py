@@ -13,7 +13,7 @@ from unittest.mock import AsyncMock
 import aiohttp
 import pytest
 
-from voice_incubator.server import Options, VoiceIncubatorApp
+from voice_incubator.server import Options, Session, VoiceIncubatorApp
 from voice_incubator.wake_training import Job
 from voice_incubator.wake_words import RATIO_RIVALS, WakeWords, spoken, trained_from
 from voice_incubator.web import start_web
@@ -221,6 +221,13 @@ def test_home_wake_words(tmp_path):
                 async with http.get("/api/satellites") as response:
                     sats = {s["name"]: s["wake_words_used"] for s in (await response.json())["satellites"]}
                     assert sats == {"Kitchen": words[:5], "Bedroom": [words[5]]}
+                session = app.sessions[MAC] = Session(MAC, "test", 0, satellite=MAC, writer=object())
+                for loaded in (words[:3], []):
+                    session.wake_words = loaded
+                    async with http.get("/api/satellites") as response:
+                        kitchen = next(s for s in (await response.json())["satellites"] if s["key"] == MAC)
+                        assert kitchen["wake_words_used"] == loaded
+                del app.sessions[MAC]
                 async with http.put("/api/settings", json={"wake_words": []}) as response:
                     assert response.status == 200
                 async with http.get("/api/wake_words") as response:
