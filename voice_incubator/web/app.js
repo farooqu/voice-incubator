@@ -4678,11 +4678,31 @@ function sttStatus(stt) {
   if (stt.empty) return "asked, and heard nothing (no text, no error): the TDT's words instead";
   if (stt.streamed) {
     const after = stt.streamed.after_speech !== null && stt.streamed.after_speech !== undefined
-      ? `, answered ${Math.round(stt.streamed.after_speech * 1000)} ms after you stopped` : "";
+      ? `, answered ${Math.round(stt.streamed.after_speech * 1000)} ms after audio capture ended` : "";
     return `${stt.text ? `heard${heard}` : "nothing yet"} as you spoke (${num(stt.streamed.seconds, 1)} s)${after}${stt.asked ? "" : " · not needed"}`;
   }
   if (stt.asked) return `asked: heard${heard}${stt.seconds !== null && stt.seconds !== undefined ? `, in ${took(stt.seconds)}` : ""}`;
   return "not asked: its words weren't needed";
+}
+
+function recognitionDetails(rec) {
+  const t = rec.timings || {};
+  const c = rec.compound || {};
+  const labels = { sentence: "Sentence recognition", spotting: "Keyword spotting", matching: "Matching", examples: "Examples",
+    stt: rec.stt?.streamed ? "Wait for streamed text" : "STT", tdt: "TDT", compound: "Compound check" };
+  const parts = { audio: "Audio splits", text: "Text splits", repairs: "Repairs" };
+  return [
+    t.compound !== undefined ? [h("div", {}, "Compound"), h("div", { class: "small" },
+      rec.then ? "Recognized both commands." : "No pair of commands matched.",
+      c.attempts ? h("details", {}, h("summary", {}, `Included in ${took(t.compound)}`),
+        Object.entries(parts).filter(([key]) => c.attempts[key]).map(([key, label]) =>
+          h("div", {}, `${label}: ${c.attempts[key]} · ${took(c.seconds[key])}`,
+            key === "audio" && c.seconds.tdt !== undefined ? ` (including ${took(c.seconds.tdt)} for transcription)` : null))) : null)] : null,
+    h("div", {}, "Timing"), h("div", { class: "small" },
+      h("div", { class: "recognition-times" }, Object.entries(t).filter(([k]) => k !== "acoustic+placement").map(([k, v]) =>
+        [h("span", {}, labels[k] || k), h("span", {}, recognitionDuration(v))])),
+      t["acoustic+placement"] !== undefined ? h("div", { class: "muted" }, `Command starts accounts for another ${took(t["acoustic+placement"])}.`) : null),
+  ];
 }
 
 function renderRecognition(rec) {
@@ -4710,7 +4730,7 @@ function renderRecognition(rec) {
         rec.stt.audio.from !== undefined ? h("span", { class: "muted" }, ` · from ${num(rec.stt.audio.from, 2)} s, where Kaldi ended the wake word`) : null)] : null,
       r.unspellable ? [h("div", {}, "Not in the model's pieces"), h("div", {}, r.unspellable.join(", "))] : null,
       r.lead_in ? [h("div", {}, "Lead-in ignored"), h("div", {}, r.lead_in)] : null,
-      h("div", {}, "Timing"), h("div", { class: "small" }, Object.entries(rec.timings || {}).map(([k, v]) => `${k} ${Math.round(v * 1000)} ms`).join(" · "))),
+      recognitionDetails(rec)),
     rec.skipped && rec.skipped.length ? h("div", { class: "notice warn" }, "Passed over: ", rec.skipped.map((s) => `${s.command} (${s.why})`).join(", ")) : null,
     rec.text_from_tdt && Object.keys(rec.text_from_tdt).length ? h("div", { class: "small muted" }, "Free text re-read from TDT; the CTC head heard ", JSON.stringify(rec.text_from_tdt)) : null,
     rec.answer ? h("div", { class: "notice info" }, rec.answer.text || "(no answer)",
@@ -4784,14 +4804,19 @@ function took(seconds) {
 // "…, in 85 ms", when it's known.
 const inTime = (seconds) => (took(seconds) ? `, in ${took(seconds)}` : "");
 
+function recognitionDuration(seconds) {
+  return seconds > 0 && seconds < 0.001 ? `${num(seconds * 1000, 1)} ms` : took(seconds);
+}
+
 // Recognition's own time (the acoustic model and placing the command are the
 // Command starts step's), and the speech model's part of it: TDT, or the STT
 // entity (STT that always runs: what it was waited for).
 function recognitionTime(d) {
   const timings = d.timings || {};
   const total = Object.entries(timings).filter(([k]) => k !== "acoustic+placement").reduce((sum, [, v]) => sum + Number(v || 0), 0);
-  const model = timings.stt !== undefined ? `${d.stt && d.stt.streamed ? "STT, streamed" : "STT"} ${took(timings.stt)}` : timings.tdt !== undefined ? `TDT ${took(timings.tdt)}` : "";
-  return Object.keys(timings).length ? `, in ${took(total)}${model ? ` (${model})` : ""}` : "";
+  const model = timings.stt !== undefined ? `${d.stt?.streamed ? "streamed STT wait" : "STT"} ${recognitionDuration(timings.stt)}` : timings.tdt !== undefined ? `TDT ${took(timings.tdt)}` : "";
+  const parts = [model, timings.compound !== undefined ? `compound ${took(timings.compound)}` : ""].filter(Boolean);
+  return Object.keys(timings).length ? `, in ${took(total)}${parts.length ? ` (${parts.join(" · ")})` : ""}` : "";
 }
 
 // How the satellite said it: Piper's synthesis, or a TTS entity's request,

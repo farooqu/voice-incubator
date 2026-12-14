@@ -152,6 +152,11 @@ def test_no_second_repairs_without_a_first_command(engine, monkeypatch):
     decision = engine.recognize_text("the earth and the moon", office)
     assert attempts == ["first"]
     assert not heard(decision) and decision.fallback is None
+    saved = decision.to_json()
+    assert saved["compound"]["attempts"] == {"text": 1, "audio": 0, "repairs": 1}
+    assert set(saved["compound"]["seconds"]) == {"text", "repairs"}
+    assert sum(saved["compound"]["seconds"].values()) <= saved["timings"]["compound"] + 0.0001
+    assert "repairs" not in saved["timings"]
 
 
 class Stt:
@@ -188,7 +193,7 @@ def test_the_transcript_splits_what_the_audio_misheard(engine):
 def test_never_half(engine):
     engine, office = engine
     decision = engine.recognize_text("turn off the lights and goodnight", office)
-    assert decision.compound == {"half": "turn_off_here", "split": False}
+    assert decision.compound["half"] == "turn_off_here" and decision.compound["split"] is False
     assert decision.message == "It looks like you're trying to turn off the lights, but I didn't understand all of it."
     assert decision.fallback is None  # meaning and the model would pick one
 
