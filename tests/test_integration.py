@@ -81,7 +81,7 @@ def test_an_entry_not_loaded_is_said_plainly():
 
 
 def test_linked_satellites_use_home_assistant_for_name_and_area(tmp_path, monkeypatch):
-    monkeypatch.setattr(WakeVerifier, "build", lambda *_: SimpleNamespace(resolve=lambda _: None))
+    monkeypatch.setattr(WakeVerifier, "build", lambda *_: SimpleNamespace(wake_words={}, resolve=lambda _: None))
 
     async def scenario():
         hass, hass_server = await fake_hass.serve()
@@ -107,6 +107,12 @@ def test_linked_satellites_use_home_assistant_for_name_and_area(tmp_path, monkey
 
                 assert await names("satellites") == {"linked": ("Speaker", "Kitchen"), "local": ("Local speaker", None)}
                 assert await names("speakers") == {"linked": ("Speaker", "Kitchen")}
+                invalid = {"name": "Desk", "area": "bedroom", "tts": "builtin", "icon": "invalid"}
+                async with http.put("/api/satellites/linked", json=invalid, raise_for_status=False) as response:
+                    assert response.status == 400
+                assert hass.device_names_by_user["ha-device"] == "Speaker"
+                assert hass.device_areas["ha-device"] == "kitchen"
+                assert app.store.satellites["linked"] == {"name": "factory-name"}
                 async with http.put("/api/satellites/linked", json={"name": " Bedside ", "area": "bedroom"}):
                     assert hass.device_names_by_user["ha-device"] == "Bedside"
                     assert hass.device_areas["ha-device"] == "bedroom"

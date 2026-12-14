@@ -1718,8 +1718,10 @@ device belongs to one config entry, a lookup by MAC only finds the registering
 entry's devices, and a child device's parent must share its config entry. So
 each satellite is a device of its own; on creation it takes the ESPHome
 device's area, and keeps its own from then on. The app registers satellites
-(`voice_incubator/satellites/sync`) as they connect, and reads each one's area from
-its device.
+(`voice_incubator/satellites/sync`) as they connect. A linked satellite's
+name and area come from its Home Assistant device. Editing either updates
+the device registry; clearing the name restores the device's default name.
+Without a link the app keeps both in `satellites.json`.
 
 **Matching.** Timer commands carry an operation (`timer: cancel`); which timer
 is decided by the app against the running timers on that satellite's list
