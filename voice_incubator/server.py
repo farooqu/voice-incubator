@@ -2782,17 +2782,17 @@ class VoiceIncubatorApp:
             raise ConfigError("Wait for recording to finish")
         if not isinstance(ids, list) or not ids or not all(isinstance(i, str) and i in recording.pending for i in ids):
             raise ConfigError("Select takes from the latest recording")
-        for t in reversed(recording.takes):
-            key = t.get("review")
-            if key not in ids:
-                continue
-            take = self.wake_takes.add(
-                recording.speaker, recording.word, recording.phrase, recording.pending[key],
-                satellite=recording.satellite_name, score=t["score"], heard=t["heard"],
-            )
+        selected = [t for t in reversed(recording.takes) if t.get("review") in ids]
+        clips = [
+            (recording.pending[t["review"]], {"satellite": recording.satellite_name, "score": t["score"], "heard": t["heard"]})
+            for t in selected
+        ]
+        saved = self.wake_takes.add_many(
+            recording.speaker, recording.word, recording.phrase, clips, save=self.speakers.profiles.save,
+        )
+        for t, take in zip(selected, saved):
             t.update(kept=True, why=None, id=take["id"])
-            del recording.pending[key], t["review"]
-        self.speakers.profiles.save()
+            del recording.pending[t.pop("review")]
         return recording.to_json()
 
     def delete_wake_takes(self, name: str, word: str, take_id: str | None = None) -> int:

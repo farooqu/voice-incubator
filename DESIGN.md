@@ -1234,11 +1234,14 @@ recognized).
 wake phrase at a satellite, pausing between, 25 times
 (`voice_incubator/wake_recordings.py`). The satellite streams as for enrolling,
 and while monitored a wake word starts no command. Silero cuts the stream into
-utterances; one with 0.4-2.5 s of speech is a take, kept when it scores 0.35
-or more against the speaker's voice and no other voice scores higher (Piper's
-speakers score about 0.65 against their own, 0.25 against another's) -- a
-stricter bar than "someone else talking" below, since a take refused only
-costs another. Whether the satellite's own model of the phrase heard each take
+utterances; one with 0.4-2.5 s of speech is a take, kept automatically when
+it scores 0.35 or more against the speaker's voice and no other voice scores
+higher (Piper's speakers score about 0.65 against their own, 0.25 against
+another's). This is stricter than "someone else talking" below. After
+**Done**, the user can
+listen to voice mismatches and confirm which to keep. Unconfirmed takes stay
+in memory until the next recording, deletion of the speaker or a restart.
+Whether the satellite's own model of the phrase heard each take
 (its `WAKE_REPORT`s) is noted: how well the word does for them before
 training. Takes are WAVs in `wake_recordings/` beside `speakers.json`, listed
 in the profile under `wake` by the word's id (160 at most per word), so they

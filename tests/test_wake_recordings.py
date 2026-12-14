@@ -10,10 +10,11 @@ import sys
 import wave
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import aiohttp
 import numpy as np
+import pytest
 
 from voice_incubator.server import Options, VoiceIncubatorApp
 from voice_incubator.speaker import Profiles
@@ -79,6 +80,16 @@ def test_review_speaker_mismatches(tmp_path):
                 assert preview.endswith(clips[0])
                 confirm = base + "/confirm"
                 assert (await http.post(confirm, json={"takes": [low, "stale"]})).status == 400
+                original = list(app.wake_takes.directory.glob("*.wav"))
+                with (
+                    patch("voice_incubator.wake_recordings.MAX_TAKES", 2),
+                    patch.object(profiles, "save", side_effect=OSError("disk full")),
+                ):
+                    with pytest.raises(OSError, match="disk full"):
+                        app.confirm_wake_takes([low, other])
+                assert r.kept == 1 and set(r.pending) == {low, other}
+                assert app.wake_takes.of("okay_nabu")["Sandy"] == original
+                assert list(app.wake_takes.directory.glob("*.wav")) == original
                 saved = await (await http.post(confirm, json={"takes": [low]})).json()
                 assert saved["recording"]["kept"] == 2
                 assert (await http.post(confirm, json={"takes": [low]})).status == 400
