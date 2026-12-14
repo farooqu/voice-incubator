@@ -6,10 +6,10 @@
   examples) and **Not said** (negative examples). Choose either or both
   in **Train**. Sessions include all speakers, independently of personal
   recordings. Changing or clearing a label affects future training only.
-- **Retrain** on a locally trained model fills in the phrase, name and
-  previous speakers. The Wake words page flags new recordings and labeled
-  sessions. **Train a copy** leaves an imported model intact.
-
+- **Retrain** restores the phrase, name, speakers and session labels used
+  last time, even if no speakers were selected. The Wake words page flags
+  new recordings and labeled sessions. **Train a copy** leaves an imported
+  model intact.
 - **Sessions labeled with their wake word:** on a kept session's page, was
   the wake word **Said** or **Not said** -- a false wake, or a rejection
   that was right or wrong. Labeled sessions are kept until deleted (beyond

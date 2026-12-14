@@ -924,6 +924,16 @@ A built-in word's phrase trains as a word of its own beside it
 (`okay_nabu_trained`), found again in the CTC evidence as the built-in one is
 and given its confusables and pronunciations, so it is verified too.
 
+Saved sessions labeled **Said** or **Not said** can join training separately
+from personal recordings. They follow the phrase across models and speakers.
+For **Said** the window ends where recognition placed the wake word, else
+where verification split it, else at detection. **Not said** uses the audio
+up to detection. Each label has its own sampling weight, even for a single
+clip. Neither set goes into validation. **Retrain** restores the speakers
+and labels recorded in the manifest, including an empty selection. A new
+model or one with no history for a source starts with that source selected
+when available.
+
 A trained word may be given a name of its own ("Okay Nabu (Mike)"): its id is
 the name's (`okay_nabu_mike`), so several models of one phrase can stand side
 by side, one trained with each speaker's recordings say. Its manifest keeps

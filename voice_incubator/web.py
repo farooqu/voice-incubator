@@ -2109,17 +2109,27 @@ class Api:
         """Whether a wake word can be trained here, and the job running or the
         last; the phrases speakers have recorded (whose, how many), and the
         words trained here (which may be trained again)."""
+        status = await self.app.wake_training.status()
+        if request.query.get("status") == "1":
+            return web.json_response(status)
         takes = self.app.wake_takes
         trained = [w.id for w in self.app.wake_words.scan().values() if self.app.trained_here(w.id)]
-        sessions = {}
-        for word, label, at, _ in self.app.labeled_wakes():
-            group = sessions.setdefault(word, {"said": 0, "not_said": 0, "latest": 0})
-            group[label] += 1
-            group["latest"] = max(group["latest"], at)
+        # Snapshot the labels on the loop, check their files off it.
+        examples = list(self.app.labeled_wakes())
+
+        def counts():
+            sessions = {}
+            for word, label, at, (path, _, _) in examples:
+                if path.is_file():
+                    group = sessions.setdefault(word, {"said": 0, "not_said": 0, "latest": 0})
+                    group[label] += 1
+                    group["latest"] = max(group["latest"], at)
+            return sessions
+
         return web.json_response({
-            **await self.app.wake_training.status(),
+            **status,
             "recorded": takes.phrases() if takes is not None else {},
-            "sessions": sessions,
+            "sessions": await asyncio.to_thread(counts),
             "trained": trained,
         })
 

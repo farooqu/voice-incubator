@@ -4010,8 +4010,13 @@ function wakeTraining(first, reload, words) {
       } while (words.some((w) => w.id === wakeWordId(name.value)));
     }
     recorded();
-    if (local && Object.keys(word.trained.recordings || {}).length) {
+    if (local && word.trained.recordings) {
       for (const t of ticks) t.box.checked = Object.hasOwn(word.trained.recordings, t.name);
+    }
+    if (local && word.trained.sessions) {
+      for (const [label, box] of Object.entries(sources)) {
+        box.checked = !box.disabled && Object.hasOwn(word.trained.sessions, label);
+      }
     }
     panel.scrollIntoView({ block: "center" });
     phrase.focus({ preventScroll: true });
@@ -4019,7 +4024,7 @@ function wakeTraining(first, reload, words) {
   let followed = false;
   async function poll() {
     if (!document.body.contains(box)) return;
-    try { show(await api("GET", "wake_training")); } catch (err) { toast(err.message); }
+    try { show(await api("GET", "wake_training?status=1")); } catch (err) { toast(err.message); }
   }
   async function install() {
     try { await api("POST", "wake_training/setup"); poll(); }

@@ -70,7 +70,7 @@ def test_labeled_wake_training(tmp_path):
         app.calls.label(rejected.id, True)
         label = f"/api/calls/{call.id}/label"
         trainer = app.wake_training
-        trainer.status = AsyncMock(return_value={})
+        trainer.status = AsyncMock(return_value={"job": {"state": "running"}})
         trainer.start = AsyncMock(return_value=Job("id", "alfred", "alfred"))
         runner = await start_web(app)
         try:
@@ -84,6 +84,8 @@ def test_labeled_wake_training(tmp_path):
                     assert (await http.put(label, json={"has_wake_word": False})).status == 200
                 assert app.calls.clear() == 0
                 assert await examples() == {"alfred": {"said": 1, "not_said": 1, "latest": call.labeled_at}}
+                async with http.get("/api/wake_training?status=1") as response:
+                    assert await response.json() == {"job": {"state": "running"}}
                 said = [(app.calls.audio_path(rejected.id, "call"), 0, 1.5)]
                 path = app.calls.audio_path(call.id, "call")
                 both = {"said": said, "not_said": [(path, 0, 1.25)]}

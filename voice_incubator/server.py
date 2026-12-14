@@ -4871,9 +4871,8 @@ class VoiceIncubatorApp:
             model = words.get(wake["wake_word"])
             phrase = wake.get("phrase") or (model.phrases[0] if model and model.phrases else wake.get("name"))
             path = self.calls.calls_dir / session / entry["audio"]["call"]
-            if path.is_file():
-                label = "said" if entry["has_wake_word"] else "not_said"
-                yield word_id(phrase or wake["wake_word"]), label, entry["labeled_at"], (path, start, end)
+            label = "said" if entry["has_wake_word"] else "not_said"
+            yield word_id(phrase or wake["wake_word"]), label, entry["labeled_at"], (path, start, end)
 
     async def train_wake_word(
         self, phrase: Any, speakers: list[str] | None = None, name: Any = None, *, sessions: tuple[str, ...] = (),
