@@ -13,6 +13,13 @@ from `secrets.yaml`; its README says how to flash satellites in development).
 Before November 2026 it was the Voice Labs firmware, in
 [OHF-Voice/voice-pe-alt-firmware](https://github.com/OHF-Voice/voice-pe-alt-firmware).
 
+Satellites with a display can set any of these `HELLO` fields to `true`:
+`early_transcript` for the first `transcript` (the final recognition event
+still follows), `reply_chunks` for `reply_chunk` text to append after
+`responding` (a streamed reply may be cut short), and `timer_names` for
+`name0`, `name1`, ... alongside `left0`, `left1`, ... in `timer_progress`
+and `names` when several timers ring. See `voice_incubator/protocol.py`.
+
 What is kept here was set aside:
 
 | Path | What |

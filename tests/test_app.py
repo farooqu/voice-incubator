@@ -1041,9 +1041,11 @@ async def _scenario(tmp_path: Path) -> None:
         assert stopped["by"] == "home_assistant" and app.calls.recent[-1].outcome == "timer stopped"
         assert hass.ringing == {MAC: False}
         # Turned on, it rings with no timer to name, until turned off.
+        session.hello["timer_names"] = True
         played = satellite.played
         await hass.ring_switch(MAC, True)
         await wait_for(lambda: hass.ringing[MAC] and satellite.played > played + 64000)
+        assert next(e["data"] for e in reversed(satellite.events) if e["type"] == "timer_ringing") == {"timers": 0, "name": ""}
         await hass.ring_switch(MAC, False)
         await wait_for(lambda: session.ringing.done() and satellite.models == ["okay_nabu"])
         await wait_for(lambda: not hass.ringing[MAC])
