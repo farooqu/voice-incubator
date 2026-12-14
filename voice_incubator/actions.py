@@ -16,7 +16,8 @@ variables, which the sequence and the response template can both use:
 ``speaker``     who is speaking (voice_incubator/people.py): ``name`` (None when
                 nobody knows), ``score`` (by their voice), ``by`` (``voice``,
                 ``wake_word``, ``only_person``), and their own
-                ``todo_list``, ``calendar`` and ``playlist``
+                ``todo_list``, ``calendar``, ``playlist`` and
+                ``music_assistant_username``
 ``wake_word``   what started the call: ``id`` (``okay_nabu_mike``), ``name``
                 ("Okay Nabu (Mike)") and ``phrase`` ("okay nabu"); None
                 each when typed on the web page

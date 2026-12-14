@@ -51,6 +51,8 @@ speaks English.
   and play as that account, using the music sources it can access. This needs
   a Home Assistant Music Assistant integration with a **Username** field on
   both Search and Play media. Leave it blank for the default account.
+  As with playlists, the app can also pick the account by who owns the
+  wake word, or by the only person in the home if no voice was rejected.
 - **By area.** A command is the whole home's or one area's, and the whole
   home's can be turned off where they don't belong ("That command isn't
   available in the Kitchen"). Do not disturb and night mode, area by area.
