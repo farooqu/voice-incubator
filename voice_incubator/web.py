@@ -26,7 +26,7 @@ from ruamel.yaml import YAML
 from adapt_ctc.config import ConfigError
 from adapt_ctc.template import TemplateError, expand
 
-from . import __version__, areas, ha_names, languages, music, timers
+from . import __version__, areas, languages, music, timers
 from . import addresses as satellite_addresses
 from .calls import SHOWS
 from .capabilities import CAPABILITIES
@@ -47,7 +47,7 @@ from .commands import (
     command_of,
     parse_command,
 )
-from .hass import VOICE_DOMAINS, Catalog, HassError
+from .hass import VOICE_DOMAINS, HassError
 from .triggers import ID_PREFIX as TRIGGER_PREFIX
 from .skills import LEVELS, SKILLS, available, skill_place, skill_removed
 from .skills import answer as skill_answer
@@ -142,13 +142,6 @@ async def start_web(app: "VoiceIncubatorApp") -> web.AppRunner:
             web.post("/api/yaml/dump", api.yaml_dump),
             web.put("/api/names/{kind}/{id}", api.put_name),
             web.delete("/api/names/{kind}/{id}", api.delete_name),
-            web.put("/api/ha-names", api.put_ha_names),
-            web.post("/api/ha-names/preview", api.preview_ha_names),
-            web.post("/api/ha-names/import", api.import_ha_names),
-            web.put("/api/ha-names/{kind}/{id}", api.put_ha_name_controls),
-            web.delete("/api/ha-names/{kind}/{id}", api.exclude_ha_name),
-            web.post("/api/ha-names/{kind}/{id}/take-control", api.take_ha_name_control),
-            web.post("/api/ha-names/entities/{id}/resume", api.resume_ha_name),
             web.put("/api/lists/{name}", api.put_list),
             web.put("/api/unknown", api.put_unknown),
             web.put("/api/fallback", api.put_fallback),
@@ -363,12 +356,9 @@ class Api:
 
     async def get_store(self, request: web.Request) -> web.Response:
         data: dict[str, Any] = {}
-        sync: dict[str, Any] = {}
         error = self.app.store_error
         try:
-            document = self.app.store.document()
-            data = self.app.store.effective_document(document)
-            sync = self._ha_names_json(document)
+            data = self.app.store.document()
         except (ConfigError, ValueError, OSError) as err:  # shown in the UI
             error = str(err)
         # The app's language's commands; the others are kept, not shown.
@@ -399,7 +389,6 @@ class Api:
         except ConfigError as err:
             names, hidden_names, lists, hidden_lists, error = {}, {}, {}, {}, error or str(err)
         details = {}
-        compiled = self.app.engine.compiled if self.app.engine else None
         for command_id, spec in commands.items():
             try:
                 command = parse_command(command_id, spec)
@@ -417,8 +406,6 @@ class Api:
                     "default_verbosity": command.behavior.default_verbosity,
                     "question": command.behavior.question,
                 }
-                if compiled and command_id in compiled.unavailable:
-                    details[command_id]["error"] = compiled.unavailable[command_id]
             except ConfigError as err:
                 details[command_id] = {
                     "error": str(err),
@@ -447,7 +434,6 @@ class Api:
                 "sections": library_sections()[0],
                 # What things are called in the app's language; other languages' are hidden.
                 "names": {kind: names.get(kind) or {} for kind in NAME_KINDS},
-                "ha_names": sync,
                 # Every device added (all voice acts on): its names in its area
                 # and in the whole house, whether it is part of its area and
                 # heard elsewhere with its area said, its area set here (None:
@@ -632,108 +618,9 @@ class Api:
         entity = catalog.entities.get(entity_id) if catalog is not None else None
         return entity.area_id if entity is not None else None
 
-    def _ha_names_json(self, document: dict) -> dict:
-        settings = ha_names.config(document)
-        catalog = self.app.store.catalog
-        generated = ha_names.generated(document, catalog)
-        excluded = settings.get("excluded") or {}
-        manual_entities = (document.get("names") or {}).get("entities") or {}
-        candidates = generated["entities"]
-        clashes = {}
-        if candidates:
-            here, default = languages.current().code, file_language(document)
-            devices = {i: device_of(e, here, default) for i, e in manual_entities.items()}
-            devices.update((i, device_of(e, here, here)) for i, e in candidates.items())
-            clashes = name_clashes(devices, lambda i: devices[i].area if devices[i].area is not None else self._ha_area(i))
-        return {
-            "enabled": bool(settings.get("enabled")),
-            "auto_add_commands": bool(settings.get("auto_add_commands")),
-            "ready": self.app.hass.connected.is_set() and self.app.hass.catalog.exposed is not None,
-            "following": {kind: list(entries) if settings.get("enabled") else [] for kind, entries in generated.items()},
-            "preview": [{"id": i, "name": ", ".join(e["house"]) or e["name"] or catalog.entities[i].name,
-                         "area": catalog.entities[i].area_id,
-                         "clashes": [{**c, "area_name": catalog.areas[c["area"]].name if c["area"] in catalog.areas else c["area"]}
-                                     for c in clashes.get(i, [])]} for i, e in candidates.items()],
-            "excluded": excluded,
-            "excluded_manual_entities": [i for i in excluded.get("entities", []) if i in manual_entities],
-            "overrides": settings.get("overrides") or {},
-        }
-
-    async def _refresh_ha_names_catalog(self) -> Catalog:
-        """An explicit preview, import, enable, or resume needs current exposure."""
-        try:
-            catalog = await self.app.hass.refresh_catalog()
-        except (HassError, ConnectionError, OSError, TimeoutError) as err:
-            raise ConfigError(f"Could not refresh Home Assistant names: {err}") from err
-        if catalog.exposed is None:
-            raise ConfigError("Could not read Assist exposure; no changes made")
-        return catalog
-
-    async def preview_ha_names(self, request: web.Request) -> web.Response:
-        await self._refresh_ha_names_catalog()
-        return web.json_response(self._ha_names_json(self.app.store.document()))
-
-    async def put_ha_names(self, request: web.Request) -> web.Response:
-        body = await request.json()
-        keys = ("enabled", "auto_add_commands")
-        if not isinstance(body, dict) or not any(key in body for key in keys):
-            raise ConfigError("Expected enabled or auto_add_commands")
-        settings = {key: body[key] for key in keys if key in body}
-        for key, value in settings.items():
-            if not isinstance(value, bool):
-                raise ConfigError(f"{key}: true or false")
-        before = ha_names.config(self.app.store.document())
-        enabled = settings.get("enabled", before.get("enabled", False))
-        starting = enabled and not before.get("enabled")
-        adding = enabled and settings.get("auto_add_commands") and not before.get("auto_add_commands")
-        if starting or adding:
-            await self._refresh_ha_names_catalog()
-        return await self._saved(self.app.store.update(
-            lambda d: d.setdefault(ha_names.KEY, {}).update(settings)))
-
-    async def import_ha_names(self, request: web.Request) -> web.Response:
-        body = await request.json()
-        ids = body.get("ids") if isinstance(body, dict) else None
-        if not isinstance(ids, list) or any(not isinstance(i, str) for i in ids):
-            raise ConfigError("ids: a list of entity ids")
-        add_library_commands = body.get("add_library_commands", False)
-        if not isinstance(add_library_commands, bool):
-            raise ConfigError("add_library_commands: true or false")
-        await self._refresh_ha_names_catalog()
-        return await self._saved(self.app.store.update(
-            lambda d: ha_names.import_once(d, self.app.store.catalog, ids, add_library_commands=add_library_commands)))
-
-    async def exclude_ha_name(self, request: web.Request) -> web.Response:
-        kind, item_id = request.match_info["kind"], request.match_info["id"]
-        return await self._saved(self.app.store.update(lambda d: ha_names.exclude(d, kind, item_id)))
-
-    async def put_ha_name_controls(self, request: web.Request) -> web.Response:
-        kind, item_id = request.match_info["kind"], request.match_info["id"]
-        document = self.app.store.document()
-        if kind != "entities" or not ha_names.following(document, self.app.store.catalog, kind, item_id):
-            raise ConfigError("This device is not following Home Assistant")
-        body = await request.json()
-        ha_names.check_controls(body)
-        return await self._saved(self.app.store.update(
-            lambda d: d.setdefault(ha_names.KEY, {}).setdefault("overrides", {}).update({item_id: body})))
-
-    async def take_ha_name_control(self, request: web.Request) -> web.Response:
-        kind, item_id = request.match_info["kind"], request.match_info["id"]
-        return await self._saved(self.app.store.update(
-            lambda d: ha_names.take_control(d, self.app.store.catalog, kind, item_id)))
-
-    async def resume_ha_name(self, request: web.Request) -> web.Response:
-        item_id = request.match_info["id"]
-        body = await request.json()
-        if not isinstance(body, dict) or not isinstance(body.get("replace_manual", False), bool):
-            raise ConfigError("replace_manual: true or false")
-        catalog = await self._refresh_ha_names_catalog()
-        return await self._saved(self.app.store.update(
-            lambda d: ha_names.resume_following(d, catalog, item_id, body.get("replace_manual", False))))
-
     def _devices_json(self, data: dict[str, Any], here: str, default: str) -> dict[str, dict[str, Any]]:
         devices = {str(i): device_of(e, here, default) for i, e in ((data.get("names") or {}).get("entities") or {}).items()}
-        clashes = name_clashes(devices, lambda e: devices[e].area if devices[e].area is not None else self._ha_area(e))
+        clashes = name_clashes(devices, lambda e: devices[e].area or self._ha_area(e))
         words = self._command_words()
         return {
             item_id: {
@@ -787,8 +674,7 @@ class Api:
                 raise ConfigError(f"“{name}” is already {self._device_label(taken)}'s whole house name")
 
     async def put_name(self, request: web.Request) -> web.Response:
-        raw = await request.json()
-        body = _clean(raw)
+        body = _clean(await request.json())
         kind, item_id = request.match_info["kind"], request.match_info["id"]
         name = str(body.get("name") or "").strip()
         aliases = [str(a).strip() for a in body.get("aliases") or [] if str(a).strip()]
@@ -799,14 +685,13 @@ class Api:
             return await self._saved(self.app.store.put_name(kind, item_id, spec))
         # A device: its names in its area and in the whole house (left out:
         # the same), whether it is part of its area and heard elsewhere with
-        # it said, and its area for voice (null: HA's; empty: explicitly none).
+        # it said, and its area for voice (empty: Home Assistant's).
         house = [str(h).strip() for h in body.get("house") or [] if str(h).strip()] if "house" in body else None
         own = {k: body[k] for k in ("implicit", "with_area") if k in body}
-        if "area" in raw:
-            own["area"] = raw["area"]
+        if "area" in body:
+            own["area"] = body.get("area") or None
         area = own.get("area") if "area" in own else self.app.entity_area(item_id)
-        if area is None:
-            area = self._ha_area(item_id)
+        area = area or self._ha_area(item_id)
         here = [n for n in [name, *aliases] if n]
         self._unique(item_id, here, house if house is not None else here, area)
         spec = {"name": name, **({"aliases": aliases} if aliases else {}), **({"house": house} if house is not None else {}), **own}
@@ -1129,7 +1014,7 @@ class Api:
                     continue
                 if wanted_area is not None:
                     device = added.get(entity.entity_id)
-                    where = (device.area if device is not None and device.area is not None else entity.area_id) or ""
+                    where = (device.area if device is not None and device.area else entity.area_id) or ""
                     if device is not None and where == wanted_area:
                         continue  # in the area's list already
                     if not query and where != wanted_area:
@@ -1167,7 +1052,7 @@ class Api:
         quiet = await app.integration.do_not_disturb()
         night = await app.integration.do_not_disturb("night")
         settings = app.store.settings
-        data = app.store.effective_document()
+        data = app.store.document()
         here, default = languages.current().code, file_language(data)
         try:
             names, _ = names_in(data.get("names") or {}, here, default)
@@ -1179,8 +1064,7 @@ class Api:
             satellites.setdefault(app.satellite(key).area_id, []).append(key)
         devices: dict[str | None, int] = {}
         for item_id, entry in ((data.get("names") or {}).get("entities") or {}).items():
-            device = device_of(entry, here, default)
-            where = (device.area if device.area is not None else self._ha_area(str(item_id))) or None
+            where = device_of(entry, here, default).area or self._ha_area(str(item_id))
             devices[where] = devices.get(where, 0) + 1
         own: dict[str, int] = {}
         off: dict[str, int] = {}
@@ -1263,7 +1147,7 @@ class Api:
         name, and its aliases), unless it is named already -- or another has
         that name: then it is named on its page."""
         area = self.app.hass.catalog.areas.get(area_id)
-        names = (self.app.store.effective_document().get("names") or {}).get("areas") or {}
+        names = (self.app.store.document().get("names") or {}).get("areas") or {}
         if area is None or area_id in names:
             return
         aliases = [a for a in dict.fromkeys(area.aliases) if phrase_key(a) != phrase_key(area.name)]
