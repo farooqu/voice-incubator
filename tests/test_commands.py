@@ -368,6 +368,17 @@ def test_unknown_top_level_keys_are_kept_but_not_used(tmp_path, monkeypatch, cap
     assert json.loads((tmp_path / "commands.json").read_text())["later"] == {"kept": True}
 
 
+def test_imported_device_without_an_area_survives_upgrade(tmp_path):
+    store = saved(tmp_path, {"version": 3, "names": {"entities": {
+        "light.desk": {"area": "", "house": ["Desk lamp"]},
+        "light.sofa": {"area": "den", "name": "Sofa"},
+    }}})
+    devices = store.load().devices
+    assert devices["light.desk"].house == ("Desk lamp",)
+    assert devices["light.desk"].area is None
+    assert devices["light.sofa"].area == "den"
+
+
 def test_store_duplicates_a_command(tmp_path):
     store = saved(tmp_path, {"commands": {
         "lights": {"description": "turn on the lights", "require": [["turn on"], ["lights"]], "response": "ok"},

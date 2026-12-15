@@ -662,6 +662,11 @@ class Store:
                 data = self._follow_library(data)
             if version < 3:
                 data = self._migrate_names(data)
+            # The fork's Import once and Take control saved an empty area
+            # for unassigned devices. Use Home Assistant's area like other names.
+            for entry in ((data.get("names") or {}).get("entities") or {}).values():
+                if isinstance(entry, dict) and entry.get("area") == "":
+                    del entry["area"]
             self._give_starters(data, new)
             self._document = data
         return plain(self._document)
