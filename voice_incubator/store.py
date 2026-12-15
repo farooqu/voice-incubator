@@ -213,6 +213,9 @@ class Compiled:
     trigger_error: str | None = None
     """Why the triggers aren't heard: adapt-ctc couldn't take them with the
     commands."""
+    auto_commands: tuple[str, ...] = ()
+    """The commands auto names added (voice_incubator/auto_names.py): not
+    saved; ``commands`` has them too."""
 
 
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}")
@@ -494,10 +497,12 @@ _UNKNOWN_SAID: set[str] = set()
 """The commands file's unknown top-level keys warned about already: once each."""
 
 
-def compile_store(data: dict[str, Any], triggers: Iterable[Any] = ()) -> Compiled:
+def compile_store(data: dict[str, Any], triggers: Iterable[Any] = (), auto: Any = None) -> Compiled:
     """Validate a whole store, with Home Assistant's sentence ``triggers``
     (triggers.prepare) ahead of its commands. Raises ConfigError naming what
-    is wrong -- but for the triggers: without them, then."""
+    is wrong -- but for the triggers: without them, then. With ``auto``
+    (auto_names.Auto), its names are heard in place of the saved ones, and
+    its commands the store lacks with the store's."""
     if not isinstance(data, dict):
         raise ConfigError("commands file: expected a mapping")
     unknown = set(data) - STORE_KEYS - _UNKNOWN_SAID
@@ -510,6 +515,12 @@ def compile_store(data: dict[str, Any], triggers: Iterable[Any] = ()) -> Compile
     # Only the app's language's commands: the others are kept, not heard.
     here = languages.current().code
     every = data.get("commands") or {}
+    added: dict[str, Any] = {}
+    if auto is not None:
+        from .auto_names import to_add  # pylint: disable=import-outside-toplevel
+
+        added = to_add(every, auto, here, language)
+        every = {**every, **added}
     hidden = {}
     for command_id, spec in every.items():
         said = command_language(spec, language)
@@ -517,12 +528,12 @@ def compile_store(data: dict[str, Any], triggers: Iterable[Any] = ()) -> Compile
             raise ConfigError(f"{command_id}.language: a language code, like en or de (not {said!r})")
         if said != here:
             hidden[str(command_id)] = said
-    names = data.get("names") or {}
+    names, named_in = heard_names(data, auto)
     unknown = set(names) - set(NAME_KINDS)
     if unknown:
         raise ConfigError(f"names: unknown kind(s) {sorted(unknown)} (use {list(NAME_KINDS)})")
     # What things are called in the app's language: everything reads these.
-    said, hidden_names = names_in(names, here, language)
+    said, hidden_names = names_in(names, here, named_in)
     own_lists, hidden_lists = lists_in(data.get("lists") or {}, here, language)
     from .library import REFERENCE, entry, follows, resolve  # pylint: disable=import-outside-toplevel
 
@@ -563,11 +574,19 @@ def compile_store(data: dict[str, Any], triggers: Iterable[Any] = ()) -> Compile
             parse_config(config)  # adapt-ctc's own checks: keywords, names, numbers
     if trigger_error is not None:
         _LOGGER.warning("Home Assistant's sentence triggers aren't heard: %s", trigger_error)
-    devices = {str(item_id): device_of(entry, here, language) for item_id, entry in (names.get("entities") or {}).items()}
+    devices = {str(item_id): device_of(entry, here, named_in) for item_id, entry in (names.get("entities") or {}).items()}
     return Compiled(
         data, commands, config, shared_examples(commands)[1], unknown_response, language, hidden, hidden_names,
-        hidden_lists, devices, found.triggers, found.heard, trigger_error,
+        hidden_lists, devices, found.triggers, found.heard, trigger_error, tuple(c for c in added if c in commands),
     )
+
+
+def heard_names(data: dict[str, Any], auto: Any = None) -> tuple[dict[str, Any], str]:
+    """The names voice hears -- auto's (auto_names.Auto), else those saved --
+    and the language their plain fields are in (auto's: the app's)."""
+    if auto is not None:
+        return auto.names, languages.current().code
+    return data.get("names") or {}, file_language(data)
 
 
 @dataclass
@@ -585,11 +604,15 @@ class Store:
     triggers: list[Any] = field(default_factory=list)
     """Home Assistant's sentence triggers, prepared (voice_incubator/triggers.py):
     heard with the commands, first."""
+    auto: Any = None
+    """With auto names on, what they hear (auto_names.Auto): its names in
+    place of those saved, its commands with the saved ones."""
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self._document: dict[str, Any] | None = None
+        self._auto_ids: set[str] = set()
 
     @property
     def commands_path(self) -> Path:
@@ -697,18 +720,36 @@ class Store:
 
     def load(self) -> Compiled:
         """The commands, validated. Raises ConfigError."""
-        return compile_store(self.document(), self.triggers)
+        return compile_store(self.document(), self.triggers, self.auto)
+
+    def auto_added(self, document: dict[str, Any] | None = None) -> dict[str, dict[str, Any]]:
+        """Auto's commands the store lacks, as they would be saved
+        (auto_names.to_add); none with auto names off."""
+        from .auto_names import to_add  # pylint: disable=import-outside-toplevel
+
+        data = self.document() if document is None else document
+        return to_add(data.get("commands") or {}, self.auto, languages.current().code, file_language(data))
 
     def update(self, edit) -> Compiled:
         """Apply ``edit(document)`` to a copy of the commands, validate the
         result and save it. ``edit`` changes the document in place (or
-        replaces its parts)."""
+        replaces its parts). Auto's commands are in it as saved ones are
+        (``_auto_ids``): one changed is saved, the rest are not."""
         document = self.document()
         for key in ("names", "lists", "commands"):
             if document.get(key) is None:
                 document[key] = {}
-        edit(document)
-        compiled = compile_store(plain(document), self.triggers)
+        added = self.auto_added(document)
+        document["commands"].update(plain(added))
+        self._auto_ids = set(added)
+        try:
+            edit(document)
+        finally:
+            self._auto_ids = set()
+        for command_id, spec in added.items():
+            if document["commands"].get(command_id) == spec:
+                del document["commands"][command_id]
+        compiled = compile_store(plain(document), self.triggers, self.auto)
         self._write(document)
         return compiled
 
@@ -752,8 +793,13 @@ class Store:
         return self.update(edit)
 
     def delete_command(self, command_id: str) -> Compiled:
+        """Delete a command; one of auto's is saved turned off instead, or
+        auto names would add it again."""
         def edit(document: dict[str, Any]) -> None:
-            document["commands"].pop(command_id, None)
+            if command_id in self._auto_ids:
+                document["commands"][command_id] = {**document["commands"][command_id], "disabled": True}
+            else:
+                document["commands"].pop(command_id, None)
 
         return self.update(edit)
 
@@ -856,6 +902,8 @@ class Store:
         app's language -- and a thing named in no language any more is gone."""
         if kind not in NAME_KINDS:
             raise ConfigError(f"names: unknown kind {kind!r}")
+        if self.auto is not None:
+            raise ConfigError("Names come from Home Assistant: change them there, or turn off auto names")
         spec = dict(spec) if spec is not None else None
         own = {k: spec.pop(k) for k in THING_FIELDS if k in spec} if spec is not None else {}
         for key, value in own.items():

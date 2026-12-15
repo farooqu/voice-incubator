@@ -540,3 +540,41 @@ def test_a_partial_wake_phrase_ends_where_kaldi_does(engine, monkeypatch):
     monkeypatch.setattr(engine_module, "PARTIAL_WAKE_PHRASES", ())
     _, _, split, _ = engine._place(np.zeros(16000 * 3, dtype=np.float32), None, 1.2, None)  # pylint: disable=protected-access
     assert split.cut == pytest.approx(split.wake_end)
+
+
+def test_speech_to_text_starts_where_the_wake_phrase_ends(engine, monkeypatch):
+    """Voice Support's placement: the CTC head's end of the wake phrase, read
+    from 1.5 s before the detection to 0.3 s past it, but never before 20 ms
+    after Kaldi's end of it -- where the CTC head ends it early, the end of
+    "Nabu" is left for speech-to-text to hear as a word ("Move. How many
+    days..."), as the engine's cut leaves it."""
+    seconds = engine.model.frame_seconds
+    evidence, _ = engine.model.vocab.text_log_probs(["okay", "nabu", "turn", "on", "the", "lights"])
+    read = []
+
+    def log_probs(audio):
+        read.append(len(audio))
+        return evidence, seconds
+
+    monkeypatch.setattr(engine.model, "log_probs", log_probs)
+    found = engine.placer.verify_log_probs(evidence, seconds)
+    wake_end = 0.5 + (found.end + 1) * seconds  # in the call: read from 0.5 s
+    audio = np.zeros(16000 * 4, dtype=np.float32)
+    # Kaldi ended it a little earlier: the CTC head's end.
+    start, phrase = engine.place_stt(audio, 2.0, wake_end - 0.1)
+    assert read == [int(1.8 * 16000)] and phrase == "okay nabu"
+    assert start == pytest.approx(wake_end)
+    # Kaldi ended it later: 20 ms after Kaldi's end.
+    start, _ = engine.place_stt(audio, 2.0, wake_end + 0.2)
+    assert start == pytest.approx(wake_end + 0.22)
+    # Not found ending more than 0.3 s past Kaldi's end.
+    start, _ = engine.place_stt(audio, 2.0, wake_end - 0.5)
+    assert start <= wake_end - 0.2 + seconds
+    # Only "okay now": the later of its end and Kaldi's, and 20 ms on.
+    evidence, _ = engine.model.vocab.text_log_probs(["okay", "now", "boo", "turn", "on", "the", "lights"])
+    start, phrase = engine.place_stt(audio, 2.0, 1.7)
+    assert phrase == "okay now" and start == pytest.approx(1.72)
+    # A call that ends at the detection: read as far as there is.
+    read.clear()
+    engine.place_stt(audio[: 16000 * 2], 2.0, 1.7)
+    assert read == [int(1.5 * 16000)]

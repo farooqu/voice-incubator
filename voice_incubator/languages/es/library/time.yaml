@@ -14,9 +14,9 @@ commands:
     topic: date_and_time
     icon: mdi:clock-outline
     description: saber la hora
-    examples: ["qué hora es [ahora]", "dime la hora"]
+    examples: ["qué hora es [ahora]", "(dime|decime) la hora"]
     require: [[qué hora, la hora]]
-    optional: [[es, son], [ahora, ya], [dime, me dices, sabes]]
+    optional: [[es, son], [ahora, ya], [dime, decime, me dices, me decís, sabes]]
     # Other times: "a qué hora abre la tienda", "qué hora es en Tokio", "qué
     # hora será dentro de 45 minutos" (that one is answered as a question), "a
     # qué hora suena mi alarma".
@@ -38,7 +38,7 @@ commands:
     description: saber la fecha
     examples: ["qué día es hoy", "qué fecha es hoy", "a qué día estamos [hoy]", "cuál es la fecha de hoy"]
     require: [[fecha, qué día]]
-    optional: [[es, estamos], [hoy], [cuál es la, dime la, a]]
+    optional: [[es, estamos], [hoy], [cuál es la, dime la, decime la, a]]
     # A date asked about: "qué día de la semana es el 4 de julio", "qué día
     # cae Navidad" (those are answered as questions).
     exclude: [semana, cae, caerá, cayó, después, antes, faltan, será]

@@ -176,3 +176,9 @@ sentences:
   - ["Cancela el recordatorio de las cinco.", cancel_reminder, {reminder: las cinco}, "its time"]
   - ["Cancela mi recordatorio.", cancel_reminder, {}, "the only one, or which"]
   - ["¿Qué tengo hoy en mi calendario?", my_calendar, {entity: [calendar.family]}, "my calendar"]
+  # Decir to vos (Río de la Plata, much of Central America): "decime", not "dime".
+  - ["Decime la temperatura exterior.", sensor_value, {entity: [sensor.temperatura_exterior]}, "decime, a sensor"]
+  - ["Decime la lista de la compra.", shopping_list_items, {}, "decime, a list"]
+  - ["Decile a la cocina que la cena está lista.", announce, {area: [cocina], message: la cena está lista}, "decile, an announcement"]
+  - ["Decime qué hora es.", what_time, {}, "decime, optional"]
+  - ["Decilo otra vez.", repeat, {}, "decilo, an example sentence"]

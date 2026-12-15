@@ -460,6 +460,9 @@ def test_a_room_said_must_be_taken():
     # Free text may say a room: "office supplies", "the kitchen sink".
     assert tools.places_left(commands["add_item"], {"item": "kitchen roll"}, "add kitchen roll to the list") == []
     assert tools.places_left(commands["what_time"], {}, "what time is it") == []
+    # One its example says (meaning's closest) is taken; another isn't.
+    assert tools.places_left(commands["what_time"], {}, "what time is it in the kitchen", "the time in the kitchen") == []
+    assert tools.places_left(commands["what_time"], {}, "what time is it upstairs", "the time in the kitchen") == ["floor Upstairs"]
     # A device's own name may say a room.
     store = {**STORE, "names": {**STORE["names"], "entities": {"fan.kitchen_fan": {"name": "Kitchen Fan"}}}}
     store["commands"] = {**STORE["commands"], "device_on": {**STORE["commands"]["device_on"], "names": {"entity": {"count": 1}}}}

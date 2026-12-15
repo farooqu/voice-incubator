@@ -130,8 +130,10 @@ class CallRecord:
         return out
 
     def _glance(self) -> dict[str, Any]:
-        """For the list: the wake word and what it came in with, what was
-        heard, the command it ran, and what was said."""
+        """For the list: the wake word and what it came in with, who spoke
+        (``speaker``: their name, None when their voice wasn't known; ``by``,
+        how they were known when not by their voice), what was heard, the
+        command it ran, and what was said."""
         out: dict[str, Any] = {}
         for stage in self.stages:
             kind = stage.get("stage")
@@ -143,6 +145,11 @@ class CallRecord:
                 }
             elif kind == "follow_up":
                 out["follow_up"] = True  # an answer: no wake word
+            elif kind == "speaker":
+                out["speaker"] = {
+                    "name": stage.get("name"),
+                    **{k: stage[k] for k in ("by", "score") if stage.get(k) is not None},
+                }
             elif kind == "transcribe" and self.kind == "wyoming":
                 out["step"] = "stt"  # Home Assistant's speech-to-text
             elif kind == "typed" and self.kind == "wyoming":
@@ -242,6 +249,7 @@ class CallRecord:
         if refused is not None:
             out["refused_by"] = refused.get("name") or refused.get("by")
         out.update(
+            speaker=(glance.get("speaker") or {}).get("name"),
             heard=glance.get("heard"),
             command=glance.get("command"),
             said=glance.get("said"),

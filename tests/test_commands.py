@@ -361,7 +361,7 @@ def test_unknown_top_level_keys_are_kept_but_not_used(tmp_path, monkeypatch, cap
         compile_store(data)
     assert [r.getMessage() for r in caplog.records].count(
         "commands file: unknown top-level key(s) ['later'], kept but not used "
-        "(known: ['commands', 'ha_names', 'language', 'lists', 'names', 'settings', 'triggers', 'unknown', 'version'])"
+        "(known: ['commands', 'language', 'lists', 'names', 'settings', 'triggers', 'unknown', 'version'])"
     ) == 1
     store = saved(tmp_path, data)
     store.delete_command("lights")

@@ -20,8 +20,9 @@ speaks English.
   announcements and intercom -- or from scratch. A library command keeps
   following the library as it gets better, with your changes on top.
 - **Heard on your own machine.** Commands are recognized in the audio
-  itself, against the names of your areas and devices -- and the ones you
-  give them on the Names page.
+  itself, against the names of your areas and devices -- the ones you
+  give them on the Names page, or, with auto names on, Home Assistant's for
+  what is exposed to Assist, with the library's commands for them.
 
 ![An area's names: what its devices are called there, and in the whole house](https://raw.githubusercontent.com/OHF-Voice/voice-incubator/main/images/names.png)
 

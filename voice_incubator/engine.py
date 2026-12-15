@@ -87,6 +87,20 @@ ends and Kaldi's end. Half the corpus's woken calls place "okay now", Kaldi's
 end a median 0.29 s later; starting there, 88.6% of them came out right
 rather than 87.2%, none worse (DESIGN.md)."""
 
+# Where an STT entity starts hearing a call (``Engine.place_stt``): Voice
+# Support's placement, measured there (its README, "Where the command begins").
+STT_PLACE_BEFORE = 1.0 + LEAD
+"""How far before the detection the CTC head reads for the wake phrase: a
+second, where ``_place`` anchors it when Kaldi gives no start, and the
+placer's lead before that. Fixed rather than Kaldi's, as Voice Support's is."""
+STT_PLACE_AFTER = 0.3
+"""How far past the detection it reads: the phrase often ends after it."""
+KALDI_LEAD = 0.02
+"""Speech-to-text starts no earlier than this after Kaldi's end of the wake
+phrase. Started cold there it lost the command's first word less often than
+at the detection, and heard a stray word first less often than at Kaldi's end
+itself."""
+
 WORD_SECONDS = 0.5
 """How long a transducer's word is taken to be when it is placed in free
 text: its end may run on through the silence after it."""
@@ -868,24 +882,54 @@ class Engine:
         anchor = wake_start if wake_start is not None else max(0.0, kaldi_split - 1.0)
         offset = max(0.0, anchor - LEAD)
         log_probs, frame_seconds = self.model.log_probs(audio[int(offset * SAMPLE_RATE) :])
-        bound = int((kaldi_split - offset + SPLIT_BOUND) / frame_seconds)
-        placer = self.placer_for(tuple(phrases)) if phrases else self.placer
-        wake = placer.verify_log_probs(log_probs, frame_seconds, max_end=bound)
+        cut, wake = self._after_wake(log_probs, frame_seconds, offset, kaldi_split, phrases)
         split = Split(offset, kaldi_split, kaldi_split)
         if wake.phrase is not None:
-            end = wake.end
             split.phrase = wake.phrase
             split.wake_start = offset + wake.start * frame_seconds
             split.wake_end = offset + (wake.end + 1) * frame_seconds
             split.cost = wake.cost
-            if wake.phrase in PARTIAL_WAKE_PHRASES:
-                # Only the start of the wake word's last word: what follows it
-                # may be the rest ("-boo"), which Kaldi's end takes in.
-                end = max(end, int((kaldi_split - offset) / frame_seconds) - 1)
-        else:
-            end = int((kaldi_split - offset) / frame_seconds) - 1
-        split.cut = offset + (end + 1) * frame_seconds
-        return log_probs, frame_seconds, split, end + 1
+        split.cut = offset + cut * frame_seconds
+        return log_probs, frame_seconds, split, cut
+
+    def _after_wake(
+        self, log_probs: np.ndarray, frame_seconds: float, offset: float, kaldi_end: float,
+        phrases: tuple[str, ...] | None,
+    ) -> tuple[int, Any]:
+        """The frame of ``log_probs`` (from ``offset`` seconds into the call)
+        after the wake phrase, as the CTC head finds it ending no more than
+        ``SPLIT_BOUND`` past Kaldi's end of it, and what it found (its
+        ``phrase`` None: not found, and so Kaldi's end)."""
+        bound = int((kaldi_end - offset + SPLIT_BOUND) / frame_seconds)
+        placer = self.placer_for(tuple(phrases)) if phrases else self.placer
+        wake = placer.verify_log_probs(log_probs, frame_seconds, max_end=bound)
+        end = int((kaldi_end - offset) / frame_seconds) - 1
+        if wake.phrase is not None:
+            # A partial phrase is only the start of the wake word's last word:
+            # what follows it may be the rest ("-boo"), which Kaldi's end takes in.
+            end = max(wake.end, end) if wake.phrase in PARTIAL_WAKE_PHRASES else wake.end
+        return end + 1, wake
+
+    def place_stt(
+        self, audio: np.ndarray, detection: float, kaldi_end: float, phrases: tuple[str, ...] | None = None,
+    ) -> tuple[float, str | None]:
+        """Where an STT entity starts hearing a call, in seconds into
+        ``audio``, and the wake phrase as the CTC head found it (None: not
+        found). Voice Support's placement (its ``CtcWake._place``): the wake
+        phrase found as ``_place`` finds it, but in the audio from
+        ``STT_PLACE_BEFORE`` before the ``detection`` to ``STT_PLACE_AFTER``
+        past it, and never before ``KALDI_LEAD`` after Kaldi's end of it
+        (``kaldi_end``): the CTC head's end of the phrase can leave the end
+        of "Nabu" before the command (DESIGN.md "Always run"), which
+        speech-to-text hears as a word ("Move. How many days...")."""
+        offset = max(0.0, detection - STT_PLACE_BEFORE)
+        window = audio[int(offset * SAMPLE_RATE) : int((detection + STT_PLACE_AFTER) * SAMPLE_RATE)]
+        floor = kaldi_end + KALDI_LEAD
+        if len(window) < SAMPLE_RATE // 10:
+            return floor, None
+        log_probs, frame_seconds = self.model.log_probs(window)
+        start, wake = self._after_wake(log_probs, frame_seconds, offset, kaldi_end, phrases)
+        return max(offset + start * frame_seconds, floor), wake.phrase
 
     def recognize_call(
         self,

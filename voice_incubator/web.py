@@ -26,7 +26,7 @@ from ruamel.yaml import YAML
 from adapt_ctc.config import ConfigError
 from adapt_ctc.template import TemplateError, expand
 
-from . import __version__, areas, languages, music, timers
+from . import __version__, areas, auto_names, kaldi_mode, languages, music, name_quality, timers
 from . import addresses as satellite_addresses
 from .calls import SHOWS
 from .capabilities import CAPABILITIES
@@ -58,6 +58,7 @@ from .store import (
     device_of,
     dump,
     file_language,
+    heard_names,
     language_name,
     lists_in,
     lists_off,
@@ -140,6 +141,7 @@ async def start_web(app: "VoiceIncubatorApp") -> web.AppRunner:
             web.post("/api/examples", api.examples),
             web.post("/api/commands/{id}/duplicate", api.duplicate_command),
             web.post("/api/yaml/dump", api.yaml_dump),
+            web.put("/api/names/auto", api.put_auto_names),
             web.put("/api/names/{kind}/{id}", api.put_name),
             web.delete("/api/names/{kind}/{id}", api.delete_name),
             web.put("/api/lists/{name}", api.put_list),
@@ -363,7 +365,9 @@ class Api:
             error = str(err)
         # The app's language's commands; the others are kept, not shown.
         here, default = languages.current().code, file_language(data)
-        every = data.get("commands") or {}
+        # Auto names' commands the home lacks: listed as if saved (they follow the library).
+        auto_added = self.app.store.auto_added(data) if data else {}
+        every = {**(data.get("commands") or {}), **auto_added}
         saved = {k: v for k, v in every.items() if command_language(v, default) == here}
         # As the app runs them: one that follows the library, its version now.
         commands, references, needs = {}, {}, {}
@@ -384,7 +388,8 @@ class Api:
             if said != here:
                 hidden[said] = hidden.get(said, 0) + 1
         try:
-            names, hidden_names = names_in(data.get("names") or {}, here, default)
+            heard, named_in = heard_names(data, self.app.store.auto)
+            names, hidden_names = names_in(heard, here, named_in)
             lists, hidden_lists = lists_in(data.get("lists") or {}, here, default)
         except ConfigError as err:
             names, hidden_names, lists, hidden_lists, error = {}, {}, {}, {}, error or str(err)
@@ -439,7 +444,11 @@ class Api:
                 # heard elsewhere with its area said, its area set here (None:
                 # Home Assistant's) and Home Assistant's, and the names it
                 # shares where they are heard (store.name_clashes).
-                "devices": self._devices_json(data, here, default),
+                "devices": self._devices_json(data, here),
+                # Auto names: on (Home Assistant's names, areas, floors and
+                # commands), unlocking and opening too, and what they hear.
+                "auto": self._auto_json(),
+                "auto_commands": list(auto_added),
                 "hidden_names": [
                     {"code": code, "name": language_name(code), "count": n} for code, n in sorted(hidden_names.items())
                 ],
@@ -618,10 +627,13 @@ class Api:
         entity = catalog.entities.get(entity_id) if catalog is not None else None
         return entity.area_id if entity is not None else None
 
-    def _devices_json(self, data: dict[str, Any], here: str, default: str) -> dict[str, dict[str, Any]]:
-        devices = {str(i): device_of(e, here, default) for i, e in ((data.get("names") or {}).get("entities") or {}).items()}
-        clashes = name_clashes(devices, lambda e: devices[e].area or self._ha_area(e))
+    def _devices_json(self, data: dict[str, Any], here: str) -> dict[str, dict[str, Any]]:
+        heard, named_in = heard_names(data, self.app.store.auto)
+        devices = {str(i): device_of(e, here, named_in) for i, e in (heard.get("entities") or {}).items()}
+        area_of = lambda e: devices[e].area or self._ha_area(e)  # noqa: E731
+        clashes = name_clashes(devices, area_of)
         words = self._command_words()
+        poor = name_quality.warnings(devices, self._area_names(heard, named_in), here, self._dictionary())
         return {
             item_id: {
                 "here": list(device.here), "house": list(device.house), "implicit": device.implicit,
@@ -631,9 +643,59 @@ class Api:
                 # for: "Light" takes "turn off the light" for this one device
                 # everywhere. (In its area, the lights there are much the same.)
                 "command_words": [n for n in device.house if phrase_key(n) in words],
+                # Why its names may be misheard (name_quality.warnings).
+                "poor": poor.get(item_id, []),
             }
             for item_id, device in devices.items()
         }
+
+    def _area_names(self, heard: dict[str, Any], named_in: str) -> list[str]:
+        """Every area's names voice hears, and Home Assistant's."""
+        said, _ = names_in({"areas": heard.get("areas") or {}}, languages.current().code, named_in)
+        out = [area.name for area in self.app.hass.catalog.areas.values()]
+        for entry in (said.get("areas") or {}).values():
+            out += [entry] if isinstance(entry, str) else [entry.get("name") or "", *(entry.get("aliases") or [])]
+        return [n for n in out if n]
+
+    def _dictionary(self):
+        """Whether the pronunciation dictionary has a word, plus the person's
+        own pronunciations (name_quality); None in a language without one."""
+        if languages.current().code not in kaldi_mode.LANGUAGES:
+            return None
+        has = name_quality.dictionary(str(self.app.root.absolute() / "models" / "wake-kaldi-models" / kaldi_mode.MODEL_ID))
+        if has is None:
+            return None
+        own = {str(w).lower() for w in self.app.store.pronunciations or {}}
+        return lambda word: word in own or has(word)
+
+    def _auto_json(self) -> dict[str, Any]:
+        settings = self.app.store.settings
+        auto = self.app.store.auto
+        return {
+            "on": auto_names.enabled(settings),
+            "unlock_open": bool(settings.get(auto_names.OPEN_SETTING)),
+            # Whether Home Assistant said what is exposed to Assist.
+            "known": bool(auto is not None and auto.known),
+            "devices": len(auto.names["entities"]) if auto is not None else 0,
+            "commands": len(auto.commands) if auto is not None else 0,
+            # Whole house names two devices have: heard for neither.
+            "dropped": dict(auto.dropped) if auto is not None else {},
+        }
+
+    async def put_auto_names(self, request: web.Request) -> web.Response:
+        """Auto names on or off (``on``), and with them the commands that
+        unlock and open (``unlock_open``); either left out: as it is."""
+        body = await request.json()
+        settings = self.app.store.settings
+        for key, setting in (("on", auto_names.SETTING), ("unlock_open", auto_names.OPEN_SETTING)):
+            if key in body:
+                if body[key]:
+                    settings[setting] = True
+                else:
+                    settings.pop(setting, None)
+        self.app.store.save_settings()
+        await self.app.follow_auto()
+        return web.json_response(self._auto_json())
 
     def _command_words(self) -> set[str]:
         """Every keyword the commands listen for (phrase_key'd): their
@@ -1054,8 +1116,9 @@ class Api:
         settings = app.store.settings
         data = app.store.document()
         here, default = languages.current().code, file_language(data)
+        heard, named_in = heard_names(data, app.store.auto)
         try:
-            names, _ = names_in(data.get("names") or {}, here, default)
+            names, _ = names_in(heard, here, named_in)
         except ConfigError:
             names = {}
         named = {str(k): v if isinstance(v, str) else (v or {}).get("name") for k, v in (names.get("areas") or {}).items()}
@@ -1063,8 +1126,8 @@ class Api:
         for key in dict.fromkeys([*app.store.satellites, *app.sessions]):
             satellites.setdefault(app.satellite(key).area_id, []).append(key)
         devices: dict[str | None, int] = {}
-        for item_id, entry in ((data.get("names") or {}).get("entities") or {}).items():
-            where = device_of(entry, here, default).area or self._ha_area(str(item_id))
+        for item_id, entry in (heard.get("entities") or {}).items():
+            where = device_of(entry, here, named_in).area or self._ha_area(str(item_id))
             devices[where] = devices.get(where, 0) + 1
         own: dict[str, int] = {}
         off: dict[str, int] = {}
@@ -1148,8 +1211,8 @@ class Api:
         that name: then it is named on its page."""
         area = self.app.hass.catalog.areas.get(area_id)
         names = (self.app.store.document().get("names") or {}).get("areas") or {}
-        if area is None or area_id in names:
-            return
+        if area is None or area_id in names or self.app.store.auto is not None:
+            return  # auto names: Home Assistant's already
         aliases = [a for a in dict.fromkeys(area.aliases) if phrase_key(a) != phrase_key(area.name)]
         try:
             await self.app.apply(self.app.store.put_name("areas", area_id, {"name": area.name, "aliases": aliases}))
@@ -2070,9 +2133,20 @@ class Api:
 
     async def calls(self, request: web.Request) -> web.Response:
         """The recent sessions (``?satellite=``: one's; ``?show=``: all,
-        rejected or labeled -- the labeled are every one, recent or not)."""
+        rejected or labeled -- the labeled are every one, recent or not).
+        Who spoke comes with their ring color, as it is now."""
         calls = self.app.calls.list(request.query.get("satellite"), _show(request))
-        return web.json_response({"calls": calls}, dumps=_dumps)
+        return web.json_response({"calls": [self._speaker_color(c) for c in calls]}, dumps=_dumps)
+
+    def _speaker_color(self, call: dict[str, Any]) -> dict[str, Any]:
+        """``call`` with its speaker's ring color, when they have a voice;
+        a copy, as the log keeps its own."""
+        who = call.get("speaker") or {}
+        speakers = self.app.speakers
+        if speakers is None or not who.get("name"):
+            return call
+        rgb = speakers.profiles.color(speakers.profiles.find(who["name"]))
+        return call if rgb is None else {**call, "speaker": {**who, "color": list(rgb)}}
 
     async def call(self, request: web.Request) -> web.Response:
         record = self.app.calls.get(request.match_info["id"])

@@ -139,11 +139,14 @@ class Arguments:
                 out[_key(said)] = item_id
         return out
 
-    def places_left(self, command: Command, slots: dict[str, Any], text: str) -> list[str]:
+    def places_left(self, command: Command, slots: dict[str, Any], text: str, example: str = "") -> list[str]:
         """Areas and floors the sentence names (by name or alias, whole words,
         outside its free text) that are not in ``slots`` -- what was heard,
         plus the command's fixed target: "play music in the office" for a
-        command that takes no room."""
+        command that takes no room. Nor in ``example``, one of the command's
+        own that meaning found closest: a trigger sends Home Assistant that
+        sentence, a value list's room in it too ("play the radio in the
+        kitchen", #57)."""
         said = f" {_key(text)} "
         for name, parameter in self.parameters.get(command.id, {}).items():
             if parameter.kind == "text" and slots.get(name):
@@ -158,6 +161,14 @@ class Arguments:
             for kind in ("area", "floor")
             for item in (slots.get(kind) or command.behavior.slots.get(kind) or [])
         }
+        if example:
+            sent = f" {_key(example)} "
+            taken |= {
+                (kind, item_id)
+                for kind in ("area", "floor")
+                for phrase, item_id in self._name_choices(kind, {}).items()
+                if f" {phrase} " in sent
+            }
         out = []
         for kind in ("area", "floor"):
             for phrase, item_id in self._name_choices(kind, {}).items():
@@ -702,7 +713,7 @@ class Fallback:
             if accept and here:
                 if not any(c.takes_something for c in here):
                     for candidate in here:
-                        if self._places_fit(candidate, {}, text, why):
+                        if self._places_fit(candidate, {}, text, why, why.get("closest_to")):
                             return Found(candidate, {}, "meaning", found.trace)
                     return found
                 # Meaning picked the command; what was said in it, the model
@@ -749,11 +760,16 @@ class Fallback:
             problems=[f"{command.id}: {problem}" for command, fit in zip(members, tried) for problem in fit.problems],
         )
 
-    def _places_fit(self, command: Command, slots: dict[str, Any], text: str, trace: dict[str, Any]) -> bool:
-        """Whether the sentence names no room or floor the command left out;
+    def _places_fit(
+        self, command: Command, slots: dict[str, Any], text: str, trace: dict[str, Any], closest: str | None = None,
+    ) -> bool:
+        """Whether the sentence names no room or floor the command left out
+        (or its example ``closest`` says, when it is one of its examples);
         else why not, in ``trace``. "Play music in the office" is not resuming
         the music here."""
-        left = self.arguments.places_left(command, slots, text) if self.arguments is not None else []
+        examples = [str(e) for e in command.intent.get("examples") or []]
+        example = closest if closest is not None and closest in examples else ""
+        left = self.arguments.places_left(command, slots, text, example) if self.arguments is not None else []
         if left:
             trace["problems"] = [f"heard {place}, which it doesn't take" for place in left]
         return not left

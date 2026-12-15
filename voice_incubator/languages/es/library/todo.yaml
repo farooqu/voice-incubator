@@ -141,8 +141,8 @@ commands:
     description: decir qué hay en la lista de la compra
     # What is still to get; what was checked off is left out.
     examples: ["qué hay en [la|mi|nuestra] lista de la compra", "qué (tengo|tenemos) que comprar",
-               "(lee|léeme|dime) la lista de la compra"]
-    require: [[qué hay, qué tengo, qué tenemos, lee, léeme, dime], [lista de la compra, lista de compras]]
+               "(lee|léeme|dime|decime) la lista de la compra"]
+    require: [[qué hay, qué tengo, qué tenemos, lee, léeme, dime, decime], [lista de la compra, lista de compras]]
     optional: [[nuestra]]
     exclude: [tareas, pendientes]
     home: shopping_list
@@ -304,8 +304,8 @@ commands:
     description: decir qué hay en la lista de tareas
     # What is still to do; what was checked off is left out. Someone's own
     # is What's on my to-do list.
-    examples: ["qué hay en [la|nuestra] lista de tareas", "(lee|léeme|dime) [la|nuestra] lista de tareas"]
-    require: [[qué hay, qué tenemos, lee, léeme, dime], [lista de tareas, lista de pendientes, tareas, pendientes]]
+    examples: ["qué hay en [la|nuestra] lista de tareas", "(lee|léeme|dime|decime) [la|nuestra] lista de tareas"]
+    require: [[qué hay, qué tenemos, lee, léeme, dime, decime], [lista de tareas, lista de pendientes, tareas, pendientes]]
     optional: [[nuestra]]
     exclude: [mi, mis]
     home: todo_list
@@ -465,8 +465,8 @@ commands:
     description: decir qué hay en mi lista de tareas
     # The speaker's own (People page); where nobody has one, the home's. What
     # is still to do; what was checked off is left out.
-    examples: ["qué hay en mi lista de tareas", "qué tareas tengo", "(lee|léeme|dime) mi lista de tareas"]
-    require: [[qué hay, qué tengo, lee, léeme, dime], [mi lista de tareas, mis tareas, mi lista de pendientes, mis pendientes]]
+    examples: ["qué hay en mi lista de tareas", "qué tareas tengo", "(lee|léeme|dime|decime) mi lista de tareas"]
+    require: [[qué hay, qué tengo, lee, léeme, dime, decime], [mi lista de tareas, mis tareas, mi lista de pendientes, mis pendientes]]
     home: todo_list
     mine: todo_list
     action:

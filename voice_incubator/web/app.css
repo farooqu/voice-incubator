@@ -90,6 +90,9 @@ main { max-width: 1100px; margin: 0 auto; padding: 16px; }
 .notice.warn { background: var(--warn-soft); color: var(--warn); }
 .notice.ok { background: var(--ok-soft); color: var(--ok); }
 .notice.info { background: var(--accent-soft); color: var(--text); }
+.notice ul.shared-names { margin: 6px 0 0; padding-left: 18px; }
+.notice ul.shared-names li { margin: 2px 0; }
+.notice ul.shared-names ul { margin: 0; padding-left: 18px; list-style: circle; }
 
 button, .button {
   font: inherit; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--line);
@@ -166,10 +169,36 @@ h2.row { gap: 8px; align-items: center; }
 .stage .head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 .stage .head .name { font-weight: 600; }
 
-/* Sessions: a row each in the list -- what was heard, big. */
-a.session-row { color: inherit; flex-wrap: nowrap; }
-a.session-row:hover { text-decoration: none; background: var(--bg); }
-.session-row .heard { font-weight: 600; overflow-wrap: anywhere; }
+/* Sessions: a row each in the list -- its audio to play, what was heard,
+   big, who said it, and its wake word to label. */
+.session-row { flex-wrap: nowrap; cursor: pointer; }
+.session-row:hover { background: var(--bg); }
+.session-row > .icon.big { margin: 0 2px; }
+.session-row .heard { color: inherit; font-weight: 600; overflow-wrap: anywhere; }
+.play-button {
+  flex: none; display: inline-flex; align-items: center; justify-content: center;
+  width: 32px; height: 32px; padding: 0; border: none; border-radius: 50%;
+  background: var(--accent-soft); color: var(--accent);
+}
+.play-button:hover, .play-button.playing { background: var(--accent); color: var(--panel); }
+.play-button .icon { color: inherit; }
+.speaker-tag {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px; border-radius: 999px;
+  background: var(--chip); font-size: 0.78rem; white-space: nowrap;
+}
+.speaker-tag .dot { width: 9px; height: 9px; }
+.speaker-tag.unknown { color: var(--muted); }
+.label-buttons { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.label-buttons button {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border: none; border-radius: 0;
+  font-size: 0.8rem; white-space: nowrap; background: var(--panel);
+}
+.label-buttons button + button { border-left: 1px solid var(--line); }
+.label-buttons button:hover { background: var(--bg); }
+.label-buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.label-buttons .icon { width: 15px; height: 15px; color: inherit; }
+.label-buttons .yes[aria-pressed="true"] { background: var(--ok); color: var(--panel); }
+.label-buttons .no[aria-pressed="true"] { background: var(--bad); color: var(--panel); }
 /* Home Assistant's speech-to-text and the conversation agent given its
    words: one request, two sessions, bracketed together. */
 .session-pair { display: flex; align-items: stretch; border-top: 1px solid var(--line); }
@@ -183,7 +212,7 @@ a.linked-session .icon { color: var(--accent); }
 .session-side { flex: none; display: flex; align-items: center; gap: 10px; }
 .session-meta { display: flex; flex-direction: column; text-align: right; white-space: nowrap; }
 @media (max-width: 640px) {
-  a.session-row { flex-wrap: wrap; row-gap: 4px; }
+  .session-row { flex-wrap: wrap; row-gap: 4px; }
   .session-side { flex-basis: 100%; flex-wrap: wrap; gap: 4px 10px; padding-left: 40px; }
   .session-meta { flex-direction: row; flex-wrap: wrap; gap: 0 6px; text-align: left; white-space: normal; }
 }

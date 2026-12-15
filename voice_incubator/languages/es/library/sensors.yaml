@@ -17,7 +17,7 @@ commands:
     title: What a sensor says
     icon: mdi:gauge
     description: decir lo que marca un sensor
-    require: [[qué, cuál, cuánto, cuánta, cuántos, cuántas, cómo, dime]]
+    require: [[qué, cuál, cuánto, cuánta, cuántos, cuántas, cómo, dime, decime]]
     optional: [[es, son, está, marca, hay, nivel, lectura, valor, consume, gasta, usando, consumiendo]]
     names:
       entity: {count: 1, domains: [sensor]}

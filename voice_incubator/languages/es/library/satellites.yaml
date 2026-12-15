@@ -27,7 +27,7 @@ commands:
     # la cocina que la cena está lista", "anuncia que la cena está lista en la
     # cocina". Every one only when said: "di a todos que la cena está lista",
     # "anuncia en toda la casa que la cena está lista".
-    require: [[anuncia, anunciar, avisa, dile, di, diles]]
+    require: [[anuncia, anunciar, avisa, dile, decile, di, decí, diles, deciles]]
     optional: [[que], [a, en, por]]
     names:
       area: {count: 1}
@@ -37,7 +37,7 @@ commands:
     combinations: [[area, message], [floor, message], [everywhere, message]]
     wildcard:
       slot: message
-      after: [anuncia, anunciar, avisa, dile, di, diles, que]
+      after: [anuncia, anunciar, avisa, dile, decile, di, decí, diles, deciles, que]
       to_end: true
       max_words: 15
     announce: "{{ slots.message }}"
@@ -122,5 +122,5 @@ commands:
     # Said whole only, as never mind: "repeat this song" is the music's. What
     # this satellite said last -- an answer, an announcement, a timer -- said
     # again; with nothing said yet (since the app started), it says so.
-    examples: [repite eso, repítelo, dilo otra vez, qué dijiste, cómo dices, puedes repetirlo, puedes repetir]
+    examples: [repite eso, repítelo, dilo otra vez, decilo otra vez, qué dijiste, cómo dices, cómo decís, puedes repetirlo, puedes repetir]
     repeat: last

@@ -62,6 +62,11 @@ DEFAULTS = [
     "mdi:check-circle",
     "mdi:close-circle",
     "mdi:alert-circle",
+    # A session in the list: its audio played, and its wake word labeled.
+    "mdi:play",
+    "mdi:pause",
+    "mdi:check",
+    "mdi:close",
     # An area on do not disturb.
     "mdi:minus-circle-outline",
     # A follow-up: the question it answers, and the answer.

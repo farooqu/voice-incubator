@@ -165,3 +165,30 @@ def test_unlabeled_sessions(tmp_path):
     # Labeled: no longer among them.
     log.label(done.id, True)
     assert [c["id"] for c in log.list(show="unlabeled")] == [rejected.id]
+
+
+def test_session_speaker(tmp_path):
+    """Who said it: in the list, and in a download's metadata."""
+    import io
+    import zipfile
+
+    log = CallLog(tmp_path, {"keep_audio": True, "max_saved_calls": 100})
+    kitchen = {"id": "kitchen-vpe"}
+    by_voice = _wake_call(log, kitchen, "done", [
+        {"stage": "speaker", "name": "Mike", "score": 0.71, "best": "Mike", "margin": None, "seconds": 0.1}])
+    by_wake_word = _wake_call(log, kitchen, "done", [{"stage": "speaker", "name": "Jenn", "by": "wake_word"}])
+    unknown = _wake_call(log, kitchen, "done", [
+        {"stage": "speaker", "name": None, "score": 0.2, "best": "Mike", "margin": None, "seconds": 0.1}])
+    nobody = _wake_call(log, kitchen, "wake rejected")  # rejected before anyone was identified
+
+    assert {c["id"]: c.get("speaker") for c in log.list()} == {
+        by_voice.id: {"name": "Mike", "score": 0.71},
+        by_wake_word.id: {"name": "Jenn", "by": "wake_word"},
+        unknown.id: {"name": None, "score": 0.2},
+        nobody.id: None,
+    }
+    out = _Unseekable()
+    log.write_zip(out, log.saved(), "sessions")
+    archive = zipfile.ZipFile(io.BytesIO(bytes(out.data)))
+    lines = [json.loads(line) for line in archive.read("sessions/metadata.jsonl").decode().splitlines()]
+    assert [line["speaker"] for line in lines] == ["Mike", "Jenn", None, None]

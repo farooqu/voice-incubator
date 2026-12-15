@@ -1812,7 +1812,7 @@ engine asks a transcriber only for text: examples not found in the CTC
 evidence (`match_examples`, which takes a per-call transcriber now), free text
 (`_reread_text`), hints. `HassTranscriber` is that transcriber for an STT
 entity: called from the engine's thread, it posts the command -- from
-Kaldi's split (`stt_audio_for`, below) -- to `/api/stt/<entity>` on the event loop (there is no websocket STT outside a
+where the wake word ends (`stt_audio_for`, below) -- to `/api/stt/<entity>` on the event loop (there is no websocket STT outside a
 pipeline) once, and only when asked -- keyword commands never wait for it --
 and falls back to TDT on failure. STT text has no word times, so free text is
 found by the wildcard's own keywords in the transcript (`engine.free_text`:
@@ -1827,7 +1827,7 @@ automatic one.
 STT entity): `StreamingTranscriber` posts to the same `/api/stt/<entity>` as
 a chunked upload, which Home Assistant hands the entity as it arrives
 (`request.content`). `VoiceIncubatorApp._start_stt` opens it once Kaldi has
-verified the wake word, from Kaldi's split (where endpointing starts) --
+verified the wake word, and sends from where the wake word ends (below) --
 the AGC capture, or the AEC one lined up with it as `stt_audio_for` does,
 boosted by the gain that brings the wake word in it to -3 dBFS (the
 command's own peak isn't known yet). `_feed_stt` sends what arrives (both
@@ -1839,18 +1839,77 @@ the session's recognition step when it comes (`CallLog.update` saves a kept
 one again). A call that ends without a command (the device, a dropped
 connection, a timeout) cancels the upload.
 
-An STT entity hears the call from Kaldi's split -- streamed or asked in one
-request (`stt_audio_for`) -- not from the engine's cut, which is only known
-once the whole call is (`place_command` on the start of a call, even with a
-second of audio past the split, matched the full call's cut on 89 of 205 test
-calls). TDT still reads the command from the cut: its word times are placed
-in the command's CTC evidence. On the 205 recordings in `calls/`, Kaldi's split was later than the
-cut by more than 0.3 s on 62 -- mostly the end of "Nabu", which the CTC
-placement leaves in the command. TDT from Kaldi's split began with a likely
-first word ("turn", "set", "what") on 141 of them, from the cut on 103 ("I
-would turn on...", "Taboo set..."); starting 0.15 s or 0.3 s before the split
-did worse (132, 74). Kaldi's split clips the first word now and then ("that
-kitchen brightness" for "set kitchen brightness").
+**Where speech-to-text starts** (`_place_stt`, `Engine.place_stt`), streamed
+or asked in one request (`stt_audio_for`): where Voice Support places the
+end of the wake word (its README, "Where the command begins"; `CtcWake._place`
+and `KaldiVerifier._boundary` there). The CTC head finds the wake phrase
+(`wake_words.PHRASES`: "okay nabu", "okay naboo", "ok nabu", "ok naboo",
+"okay now") in the capture the entity hears, from 1.5 s before the detection
+to 0.3 s past it, ending no more than 0.3 s past Kaldi's end of it; "okay
+now", only the start of "Nabu", ends at the later of its end and Kaldi's.
+Speech-to-text starts there, but never before 20 ms after Kaldi's end
+(`KALDI_LEAD`), and after a refusal the second opinion overturned, never more
+than 0.3 s before the detection (`OVERTURNED_BEFORE_DETECTION`: Kaldi's end
+is then from the alignment it refused, which can end inside the wake word).
+It is placed beside the command, once the 0.3 s past the detection has come
+(listening and endpointing start at Kaldi's split meanwhile). A command that
+ends first doesn't wait for it (`_stt_from`): it starts 20 ms after Kaldi's
+end, with the same floor after an overturned refusal, and the placement is
+dropped. The stream (Always run) opens once its start is known, and outlives
+a command answered before that; one given up on, or ended by the device, is
+cancelled. The `stt_start` step and mark say where it started (`unplaced`
+when the command ended first).
+On an HA Green (the 199 calls of `calls/` with a command, arriving as a
+satellite sends them; the app's shared-encoder model, 2 threads) it takes
+0.38 s of the CTC head (0.41 s at the 90th percentile). Kaldi's verification
+ends a median 1.0 s after the detection there, so the start is known 1.37 s
+after it rather than 1.0 s. The command ended before that on 26 of the calls
+("what time is it", "turn it off"); waiting would have kept their answers a
+median 0.14 s (at most 0.39 s), and all 26 were placed at Kaldi's end + 20 ms
+anyway (the CTC end was past it on 3 of the 199, all longer commands). The
+Green placed 198 of the 199 where x86 does (one 80 ms later), and the first
+word scored within a point of x86's (71.3 / 16.9 / 8.2 / 3.6% from the new
+start, 71.3 / 22.1 / 5.1 / 1.5% from the old one).
+
+The engine's cut (`_place`) finds the wake phrase the same way, but it is
+not where speech-to-text starts. It is only known once the whole call is
+(`place_command` on the start of a call, even with a second of audio past
+the split, matched the full call's cut on 89 of 205 test calls), and it has
+no floor at Kaldi's end: on the 205 recordings in `calls/`, Kaldi's split was
+later than the cut by more than 0.3 s on 62 -- mostly the end of "Nabu",
+which the CTC placement leaves in the command ("I would turn on...", "Taboo
+set..."). TDT still reads the command from the cut: its word times are
+placed in the command's CTC evidence.
+
+Speech-to-text started at Kaldi's split before (floored at the detection
+after an overturned refusal). On production, Home Assistant Cloud heard the
+tail of "Nabu" as a word from there ("Move. How many days until...", "To set
+a timer...", "And turn on the lamp..."). Measured with Parakeet's transducer
+started cold, as an entity is, and scored on the command's first word
+(intact / a stray word before it / lost / unclear):
+
+| commands after a wake word | Kaldi's split (before) | placed (now) |
+|---|---|---|
+| office-multicap, all (3,058) | 74.2 / 9.8 / 6.4 / 9.5% | 75.0 / 10.6 / 5.3 / 9.1% |
+| -- accepted, NS tap (1,767) | 80.4 / 10.6 / 5.4 / 3.6% | 81.0 / 9.3 / 5.1 / 4.5% |
+| -- overturned, NS tap (364) | 70.3 / 8.0 / 9.6 / 12.1% | 77.5 / 12.4 / 4.7 / 5.5% |
+| -- accepted, AEC tap (164) | 63.4 / 7.3 / 9.1 / 20.1% | 58.5 / 9.1 / 7.3 / 25.0% |
+| -- overturned, AEC tap (763) | 64.0 / 9.3 / 6.8 / 19.9% | 63.6 / 12.8 / 5.5 / 18.1% |
+| `calls/`, VPE AGC capture (194) | 71.1 / 22.7 / 4.6 / 1.5% | 71.1 / 17.5 / 8.2 / 3.1% |
+
+The office runs are the 10 Dec overturn-boundary experiment's (app-voice,
+`.claude/experiments/2026-12-10-overturn-boundary`: four speakers' "okay
+nabu, <command>" prompts, 1.5 s before the emulated detection on, both Voice
+PE taps, NS x64 and AEC x16), each tap a call of its own, verified as the app
+verifies one (Kaldi, the retry, the second opinion), and kept when the whole
+run's transcript has the command's start; its judge scores them. The placement
+is Voice Support's own on 4,817 of the 4,844 runs, given its Kaldi end. On
+`calls/` the CTC head's end of the phrase is past Kaldi's on 2 of 199 calls,
+so there the start is Kaldi's split + 20 ms. After an overturned refusal the
+start moves up to 0.3 s before the detection, which keeps more first words
+and adds stray ones. The AEC tap, which production's entity hears, gains
+nothing: Kaldi accepts few of its wake words outright, and its transcripts
+are unclear far more often.
 
 **TTS on the satellite.** `tts.speak` on the satellite's ESPHome media player
 (found by its MAC in the device registry): the firmware's `speaker_source`

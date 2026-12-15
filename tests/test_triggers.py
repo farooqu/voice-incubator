@@ -400,6 +400,52 @@ def test_meaning_sends_a_sentence_of_its_own():
     assert engine.recognize_text("time to hit the hay", KITCHEN).slots == {"sentence": "good night everyone"}
 
 
+RADIO = trigger("automation:6", "Radio", "play radio four", "play radio four in {area}")
+ROOMS = {"area": ["Kitchen", "Office"]}
+
+
+def test_meaning_takes_a_room_its_sentence_says():
+    """A room from a value list in the sentence meaning found closest is said
+    there: Home Assistant is sent it (#57). A room it doesn't say is still
+    one the trigger doesn't take."""
+    from voice_incubator.fallback import Fallback  # pylint: disable=import-outside-toplevel
+
+    if not CTC.is_dir():
+        pytest.skip("no CTC model")
+    engine = Engine(CTC, None, None, threads=2)
+    data = {
+        **STORE,
+        "names": {"areas": {"kitchen": {"name": "Kitchen", "aliases": ["Cookhouse"]}, "office": {"name": "Office"}}},
+        "lists": ROOMS,
+        "triggers": {"automation:6": {"fallback": ["meaning"]}},
+    }
+    engine.build(compile_store(data, triggers.prepare([RADIO], lists=ROOMS)))
+    engine.fallback = Fallback(embedding_accept=True, model=None)
+    engine.fallback.prepare(engine, wait=True)
+    engine.embedder = object()  # what the meaning step needs; the stand-in below answers
+    examples = engine.compiled.commands["trigger_6"].intent["examples"]
+    in_kitchen = next(e for e in examples if "Kitchen" in e)
+    near = {"intent": "trigger_6", "text": in_kitchen, "similarity": 0.9, "next": None, "next_similarity": 0.5}
+    engine.recognizer.closest_by_meaning = lambda texts, group=None: near
+    decision = engine.recognize_text("I'd like to hear radio four in the kitchen", OFFICE)
+    assert decision.command.id == "trigger_6" and decision.matched_by == "meaning"
+    assert decision.slots == {"sentence": "play radio four in Kitchen"}
+    # By its alias: the same room.
+    assert engine.recognize_text("I'd like to hear radio four in the cookhouse", OFFICE).command.id == "trigger_6"
+    # Another room than its sentence says: not run.
+    decision = engine.recognize_text("I'd like to hear radio four in the office", OFFICE)
+    assert decision.command is None
+    assert decision.fallback["meaning"]["problems"] == ["heard area Office, which it doesn't take"]
+    # Its sentence says none.
+    near["text"] = "play radio four"
+    decision = engine.recognize_text("I'd like to hear radio four in the kitchen", OFFICE)
+    assert decision.command is None
+    assert decision.fallback["meaning"]["problems"] == ["heard area Kitchen, which it doesn't take"]
+    # Closest to what isn't one of its sentences (its description, say): as before.
+    near["text"] = "play radio four in the kitchen"
+    assert engine.recognize_text("I'd like to hear radio four in the kitchen", OFFICE).command is None
+
+
 class Words:
     """An embedder's place: a sentence's words, as a unit vector."""
 
